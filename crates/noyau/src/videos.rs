@@ -393,6 +393,36 @@ pub fn commande_montage(video: &Path, vignette: &Path, sortie: &Path, infos: &In
     cmd
 }
 
+/// LE CARTON SANS VIGNETTE (06/12/2026). Le carton « Fait avec VerdierCAM » n'allait que sur la version avec
+/// vignette : sans vignette écrite, il n'y en avait nulle part, case cochée ou non (Christophe : « Dans le logiciel,
+/// je l'ai coché, mais je vois rien sur le film »). ffmpeg colle ici le carton, tenu `DUREE_CARTON` et mis à la taille
+/// de la vidéo comme dans `commande_montage`, en queue de `video`, avec du silence sous lui s'il y a du son.
+pub fn commande_carton(video: &Path, carton: &Path, sortie: &Path, infos: &Infos) -> Vec<String> {
+    let l = infos.largeur - infos.largeur % 2;
+    let h = infos.hauteur - infos.hauteur % 2;
+    let ips = &infos.images_par_s;
+    let s = |x: &str| x.to_string();
+    let mut cmd: Vec<String> = vec![s("ffmpeg"), s("-v"), s("error"), s("-y"), s("-nostats"), s("-i"), video.to_string_lossy().into_owned()];
+    cmd.extend([s("-loop"), s("1"), s("-framerate"), ips.clone(), s("-t"), format!("{DUREE_CARTON:?}"), s("-f"), s("image2")]);
+    cmd.extend([s("-pattern_type"), s("none"), s("-i"), carton.to_string_lossy().into_owned()]);
+    let video_paire = format!("[0:v]crop={l}:{h}:0:0,setsar=1,format=yuv420p[v0]");
+    let carton_a_la_taille = format!(
+        "[1:v]scale={l}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,\
+         pad={l}:{h}:(ow-iw)/2:(oh-ih)/2:color={FOND_MONTAGE},format=yuv420p,setsar=1,fps={ips}[v1]"
+    );
+    if infos.son {
+        cmd.extend([s("-f"), s("lavfi"), s("-t"), format!("{DUREE_CARTON:?}"), s("-i"), format!("anullsrc=r={}:cl={}", infos.frequence, infos.disposition)]);
+        cmd.extend([s("-filter_complex"), format!("{video_paire};{carton_a_la_taille};[v0][0:a][v1][2:a]concat=n=2:v=1:a=1[v][a]")]);
+        cmd.extend([s("-map"), s("[v]"), s("-map"), s("[a]"), s("-c:a"), s("aac"), s("-b:a"), s("192k")]);
+    } else {
+        cmd.extend([s("-filter_complex"), format!("{video_paire};{carton_a_la_taille};[v0][v1]concat=n=2:v=1:a=0[v]")]);
+        cmd.extend([s("-map"), s("[v]")]);
+    }
+    cmd.extend(["-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-movflags", "+faststart"].map(String::from));
+    cmd.push(sortie.to_string_lossy().into_owned());
+    cmd
+}
+
 /// Fraction faite (0..1) d'après une ligne de -progress, sinon `None`.
 pub fn avancement_montage(ligne: &str, infos: &Infos) -> Option<f64> {
     let us: u64 = ligne.trim().strip_prefix("out_time_us=")?.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()?;

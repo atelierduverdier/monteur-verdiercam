@@ -116,6 +116,12 @@ fn ffprobe_et_montage_comme_le_monteur1() {
         assert!(avec.contains("concat=n=3"), "{avec}");
         assert!(avec.contains("-t 2.0 -f image2 -pattern_type none -i /t/carton.png"), "{avec}");
         assert_eq!(avec.contains("[v2][4:a]"), infos.son, "{avec}");
+        // Sans vignette : la prise puis le carton, rien en tête.
+        let carton = videos::commande_carton(Path::new("/v/x.mp4"), Path::new("/t/carton.png"), Path::new("/v/s.mp4"), &infos).join(" ");
+        assert!(carton.contains("concat=n=2") && !carton.contains("vignette"), "{carton}");
+        assert!(carton.contains("-i /v/x.mp4 -loop 1") && carton.contains("-t 2.0 -f image2 -pattern_type none -i /t/carton.png"), "{carton}");
+        assert_eq!(carton.contains("[v0][0:a][v1][2:a]"), infos.son, "{carton}");
+        assert!(carton.ends_with("/v/s.mp4"), "{carton}");
         let av: Vec<_> = ["out_time_us=1500000", "out_time_us=999999999999", "frame=12", " out_time_us=42"]
             .iter()
             .map(|l| videos::avancement_montage(l, &infos))

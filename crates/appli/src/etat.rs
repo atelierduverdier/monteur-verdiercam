@@ -676,6 +676,9 @@ fn preparer(video: &Path, mut m: Montage) -> Result<(Montage, String), String> {
     let actifs = j.as_ref().map(|j| analyse::instants_actifs(j, j.decalage(video, m.duree) + m.reglages.decalage_journal, false));
     let nouvelles = temps_morts::temps_morts(&silences, actifs.as_deref(), Some(&mouvement));
     let (coupes, acceleres) = (nouvelles.iter().filter(|c| c.vitesse <= 1.0).count(), nouvelles.iter().filter(|c| c.vitesse > 1.0).count());
+    if j.is_none() && !nouvelles.is_empty() {
+        compte.push(format!("{} temps mort(s) seulement proposé(s), pas coupé(s) : « Couper les temps morts » dans l'inspecteur, rien de choisi", nouvelles.len()));
+    }
     m.coupes.retain(|c| c.origine != "temps mort");
     m.coupes.extend(nouvelles);
     m.trier();

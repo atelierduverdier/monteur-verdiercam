@@ -48,8 +48,8 @@ Deux boutons dans le ruban :
   chacun de tes gestes (clics, réglages, boîtes ouvertes) : c'est d'eux que naissent les zooms et les étiquettes.
   Sa fenêtre est filmée sans rien demander : sous Linux, le dialogue de KDE ne s'ouvre que la toute première fois,
   pour la choisir. S'il est déjà ouvert, il n'est pas relancé et ton travail reste là : sa fenêtre est filmée telle quelle. Ses
-  gestes ne sont alors notés que si c'est le Monteur qui l'avait lancé ; sinon le message te le dit, et pour les
-  avoir il faut le fermer et repasser par ce bouton.
+  gestes ne sont alors notés que si c'est le Monteur qui l'avait lancé ; sinon une notification te le dit dès que
+  l'enregistrement commence, et pour les avoir il faut le fermer et repasser par ce bouton.
 - **Filmer** : une fenêtre de ton choix, ou **tout l'écran** pour en montrer plusieurs. Le choix s'ouvre à chaque
   fois : sous Linux, le dialogue de KDE (l'écran, une zone ou une fenêtre) ; sous Windows, la boîte « Que filmer ? »,
   les écrans en tête, celui ou celle filmé la dernière fois déjà choisi : Entrée pour le reprendre. Les gestes de
@@ -115,7 +115,9 @@ Le sélecteur en haut de la liste passe d'un dossier à l'autre ; « Ouvrir le d
 Montage › Préparer le montage (ou le gros bouton orange) lit la prise et le journal des gestes de VerdierCAM :
 
 - un **zoom** sur chaque endroit où tu travailles, une **étiquette** au nom de chaque réglage touché ;
-- les **temps morts** (silence et image immobile) coupés ;
+- les **temps morts** (silence et image immobile) coupés ; sans journal des gestes, ils sont seulement proposés
+  (le Monteur ne sait pas si tu agis en silence) : « Couper les temps morts », dans l'inspecteur quand rien n'est
+  choisi, les coupe tous d'un coup ;
 - les **sous-titres** de ta voix (Montage › Langue des sous-titres pour une autre langue que le français).
 
 Tout est à relire : rien n'est figé, chaque élément se change dans la ligne de temps.
@@ -178,7 +180,8 @@ tes vignettes. « Écrire la vignette » la pose à côté de la vidéo (PNG et 
 Le bouton **Rendre** : choisis un préréglage (YouTube, YouTube 1440p, Court vertical, Brouillon, Extrait GIF) et
 mets-le dans la file ; tu peux continuer à monter pendant ce temps. Le rendu YouTube donne la vidéo montée, puis,
 si la vignette est écrite, la **vidéo avec vignette** : 3 s de vignette en tête, et le carton « Fait avec
-VerdierCAM » 2 s à la fin (décoche-le dans l'inspecteur si tu n'en veux pas).
+VerdierCAM » 2 s à la fin (décoche-le dans l'inspecteur si tu n'en veux pas). Sans vignette écrite, le carton va à
+la fin de la vidéo montée elle-même.
 
 ## YouTube
 

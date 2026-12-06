@@ -351,6 +351,18 @@ fn gestes_notes(note: bool) -> &'static str {
     }
 }
 
+/// GESTES NON NOTÉS, DIT HORS DU MONTEUR (06/12/2026). Le message restait dans la fenêtre du Monteur, cachée pendant
+/// qu'on filme : Christophe a filmé 30 min sans journal (« ça ne m'a pas pris tous les gestes, je ne sais pas
+/// pourquoi »). Une notification le dit au moment où l'enregistrement commence.
+fn prevenir_gestes(note: bool) {
+    if !note {
+        notification::montrer(
+            "Gestes de VerdierCAM non notés",
+            "Il était déjà ouvert sans le Monteur : pas de zooms, d'étiquettes ni de temps morts coupés. Pour les avoir, arrête, ferme VerdierCAM, puis Filmer VerdierCAM.",
+        );
+    }
+}
+
 /// Le programme de VerdierCAM sous Windows, `VerdierCAM.exe` : c'est à lui qu'on reconnaît sa fenêtre.
 #[cfg(windows)]
 fn nom_verdiercam() -> String {
@@ -829,6 +841,7 @@ impl Monteur {
                         // restant tiré de 0 % grimpait sans fin (25/11/2026, « c'est normal que ça tourne comme ça ? »).
                         let etape = match &self.rendu {
                             Some(r) if r.suivi.vignette.load(std::sync::atomic::Ordering::Relaxed) => "100 % · vignette en tête…".to_string(),
+                            Some(r) if r.suivi.carton.load(std::sync::atomic::Ordering::Relaxed) => "100 % · carton de fin en queue…".to_string(),
                             Some(r) => match r.images {
                                 Some(depuis) if f > 0.0 => format!("{:.0} % · reste {}", f * 100.0, chrono_court(depuis.elapsed().as_secs_f64() * (1.0 - f) / f.max(0.01))),
                                 _ if r.suivi.debruitage.load(std::sync::atomic::Ordering::Relaxed) => "débruitage de la voix…".to_string(),
@@ -997,6 +1010,7 @@ impl Monteur {
         self.filmer_fenetre_verdiercam();
         if self.capture.is_some() {
             self.message = format!("VerdierCAM est déjà ouvert : on filme sa fenêtre. {}", gestes_notes(note));
+            prevenir_gestes(note);
         }
         true
     }
@@ -1021,6 +1035,7 @@ impl Monteur {
         self.commencer_capture(&f, false);
         if self.capture.is_some() {
             self.message = format!("On filme VerdierCAM, déjà ouvert. {}", gestes_notes(note));
+            prevenir_gestes(note);
         }
         true
     }
@@ -2178,7 +2193,7 @@ impl Monteur {
                 change |= ui.checkbox("Incruster les sous-titres dans l'image", &mut r.incruster_sous_titres);
                 change |= ui.checkbox("Carton « Fait avec VerdierCAM » à la fin", &mut r.carton_fin);
                 if ui.is_item_hovered() {
-                    ui.tooltip_text("2 s à la fin de la vidéo avec vignette, au rendu : le logo, « Fait avec VerdierCAM », verdiercam.fr.");
+                    ui.tooltip_text("2 s à la fin, au rendu : le logo, « Fait avec VerdierCAM », verdiercam.fr. Sur la vidéo avec vignette ; sans vignette écrite, sur le montage YouTube.");
                 }
                 let mut fondu = r.fondu as f32;
                 ui.set_next_item_width(120.0);
@@ -2193,6 +2208,25 @@ impl Monteur {
                 if nombre(ui, "Calage des gestes (s)", &mut cale, 0.05) {
                     r.decalage_journal = cale;
                     change = true;
+                }
+                // LES TEMPS MORTS PROPOSÉS (06/12/2026). Sans journal des gestes, le Monteur ne sait pas si l'on agit en
+                // silence : les temps morts sont seulement proposés, décochés. Il fallait les cocher un par un (296 pour
+                // les 30 min du gnome, Christophe : « j'ai pas les coupures »).
+                let proposes = p.montage.coupes.iter().filter(|c| c.origine == "temps mort" && !c.active).count();
+                if proposes > 0 {
+                    ui.separator();
+                    ui.text_wrapped(format!(
+                        "{proposes} temps mort(s) proposé(s), pas coupé(s) : sans journal des gestes, le Monteur ne sait pas si tu agis en silence."
+                    ));
+                    if ui.button_with_size(format!("Couper les {proposes} temps morts##couper_temps_morts"), [0.0, 0.0]) {
+                        for c in p.montage.coupes.iter_mut().filter(|c| c.origine == "temps mort") {
+                            c.active = true;
+                        }
+                        change = true;
+                    }
+                    if ui.is_item_hovered() {
+                        ui.tooltip_text("Les coche tous. Chacun se décoche ensuite dans la ligne de temps s'il fallait garder ce passage.");
+                    }
                 }
                 let (lv, hv) = (p.montage.largeur.max(1) as f64, p.montage.hauteur.max(1) as f64);
                 if let Some(w) = &mut p.montage.webcam {
@@ -2750,6 +2784,8 @@ impl Application for Monteur {
                     ui.same_line();
                     let etape = if r.suivi.vignette.load(std::sync::atomic::Ordering::Relaxed) {
                         "  vignette en tête…".to_string()
+                    } else if r.suivi.carton.load(std::sync::atomic::Ordering::Relaxed) {
+                        "  carton de fin en queue…".to_string()
                     } else {
                         format!("  rendu de {} : {:.0} %", r.nom, r.suivi.fraction() * 100.0)
                     };

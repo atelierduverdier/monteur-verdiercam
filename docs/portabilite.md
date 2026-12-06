@@ -87,7 +87,8 @@ eux-mêmes. Chez Christophe, `youtube-envoi` est là : rien ne change.
 - **Le carton « Fait avec VerdierCAM »** : 2 s à la fin de la vidéo avec vignette, sur le fond du montage (le logo,
   la phrase, verdiercam.fr). Coché d'office dans les réglages du montage ; écrit dans `montage.json` seulement
   décoché, comme le fondu. Sans carton, la commande de montage reste celle du Monteur 1 (contrôlé). Essayé : 3 s de
-  vignette + 8 s de prise + 2 s de carton = 13,0 s, l'image de travail du carton effacée.
+  vignette + 8 s de prise + 2 s de carton = 13,0 s, l'image de travail du carton effacée. Sans vignette écrite, le carton
+  va en queue du montage YouTube lui-même (`commande_carton`, 06/12/2026) : il n'était alors nulle part.
 - **Le paquet Linux** : [linux.md](linux.md).
 - **La signature du paquet Windows** (23/11/2026), comme VerdierCAM et avec ses variables : chaque `.exe` et chaque
   DLL, dès qu'un certificat existe ([windows.md](windows.md), « La signature »).
