@@ -1019,8 +1019,30 @@ impl Monteur {
     /// pour Filmer VerdierCAM aussi : Christophe commençait à parler, « et après, hop, il y a la boîte qui apparaît ». Le
     /// portail garde ici la fenêtre de VerdierCAM (`portail-verdiercam`) : choisie la toute première fois, reprise
     /// ensuite. Filmer, lui, demande toujours.
+    ///
+    /// DEUX ÉCRANS (07/12/2026, `docs/deux-ecrans.md`) : quand plusieurs sont branchés, chacun est filmé à part, sans
+    /// la boîte, et la vidéo collée à l'arrêt suit la souris (la 3D à côté de VerdierCAM sur le deuxième écran).
     #[cfg(not(windows))]
     fn filmer_fenetre_verdiercam(&mut self) {
+        let ecrans = capture::ecrans_branches();
+        if ecrans.len() >= 2 && self.capture.is_none() {
+            let dossier = self.dossier.chemin.clone();
+            match capture::Capture::lancer_ecrans(&dossier, &ecrans, true) {
+                Ok(c) => {
+                    self.capture = Some(c);
+                    self.capture_simple = false;
+                    self.raccourci.get_or_insert_with(raccourci::lancer);
+                    self.lancer_webcam(&dossier);
+                    self.message = format!(
+                        "On filme VerdierCAM sur {} écrans ({}) : la vidéo suivra la souris de l'un à l'autre.",
+                        ecrans.len(),
+                        ecrans.join(", ")
+                    );
+                }
+                Err(e) => self.message = e,
+            }
+            return;
+        }
         self.lancer_capture_portail(false, Some(&chemin_jeton_verdiercam()));
         if self.capture.is_some() {
             self.message = "On filme VerdierCAM. La toute première fois, choisis sa fenêtre : elle sera reprise ensuite.".into();

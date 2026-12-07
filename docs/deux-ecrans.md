@@ -52,8 +52,10 @@ sur les gestes, voix, carton de fin.
 ## Ce qui n'est pas fait
 
 - Les deux écrans côte à côte dans la vidéo, ou la 3D en médaillon : c'est un autre choix, non retenu.
-- Filmer avec deux écrans un VerdierCAM déjà ouvert, quand ce n'est pas le Monteur qui l'a lancé : l'écran se choisit
-  encore dans la boîte, comme aujourd'hui.
+- La bascule n'est pas encore faite sous Windows : c'est l'étape 4.
+
+Un VerdierCAM déjà ouvert est filmé lui aussi sur tous les écrans. Sans journal des gestes, l'écran montré est
+celui où l'image bouge le plus.
 
 Une fenêtre qu'on déplace d'un écran à l'autre pendant la prise, elle, est suivie : la ligne `ecran` donne le nom du
 nouvel écran.
@@ -62,3 +64,17 @@ nouvel écran.
 
 Brancher le deuxième écran (aujourd'hui, seul DP-1 en 1920 × 1200 est allumé). Faire une prise de 2 minutes avec la 3D
 à côté, passer trois fois d'un écran à l'autre, et regarder la vidéo assemblée.
+
+## Où on en est (07/12/2026)
+
+- Étape 3, côté noyau : faite (`crates/noyau/src/ecrans.rs`, `crates/noyau/tests/ecrans.rs`). Elle comprend le plan
+  qui suit la souris, le lissage des passages de moins de 2 s, le choix d'après l'image quand il n'y a pas de journal,
+  l'assemblage (chaque bout encodé à part, puis collé sans réencodage) et le journal traduit. Ce journal traduit s'appelle
+  `gestes <prise> deux écrans.jsonl`, posé à côté de la vidéo, et `trouver_journal` le préfère.
+- Étape 2 : faite (`crates/appli/src/capture.rs`). `Capture::lancer_ecrans` lance un enregistreur par écran. Le
+  décompte attend la première image de tous les écrans. À l'arrêt, les écrans bruts vont dans `écrans/`, puis la
+  prise est collée. Un faux enregistreur vérifie le tout (`deux_ecrans_font_une_prise`).
+- Étape 1 (VerdierCAM) : sur la branche `journal-deux-ecrans` du dépôt de VerdierCAM, pas encore construite. En
+  attendant, une prise sur deux écrans suit l'écran où l'image bouge.
+- Étape 4 (Windows) : à faire.
+

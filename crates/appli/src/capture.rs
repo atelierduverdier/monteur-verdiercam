@@ -7,6 +7,10 @@
 //!
 //! Dès la première image, l'enregistrement se met en pause le temps de trois bips : la prise démarre
 //! trois secondes après le choix de la fenêtre, sans que le décompte soit filmé.
+//!
+//! DEUX ÉCRANS (07/12/2026, `docs/deux-ecrans.md`) : Filmer VerdierCAM, quand plusieurs écrans sont branchés, filme
+//! chacun à part, par son nom (`-w DP-1`), sans la boîte du portail ; le son va avec le premier. À l'arrêt, une seule
+//! vidéo se colle, qui suit la souris (`noyau::ecrans`), et les écrans bruts sont rangés dans `écrans/`.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -43,6 +47,45 @@ pub struct Capture {
     derniere_ligne: Arc<Mutex<String>>,
     /// La mise au propre du son, en fond : elle dure quelques secondes sur une longue prise.
     travail: Option<(Receiver<Fin>, JoinHandle<()>)>,
+    /// Le nom du premier écran quand on en filme plusieurs, et les enregistreurs des autres.
+    premier: Option<String>,
+    autres: Vec<Autre>,
+}
+
+/// Un écran filmé en plus du premier : sans son, collé à l'arrêt.
+struct Autre {
+    enfant: Child,
+    partiel: PathBuf,
+    nom: String,
+}
+
+/// Le programme qui filme l'écran (`MONTEUR2_ECRAN` le remplace pour les contrôles).
+fn enregistreur() -> std::ffi::OsString {
+    std::env::var_os("MONTEUR2_ECRAN").unwrap_or_else(|| "gpu-screen-recorder".into())
+}
+
+/// Les écrans branchés, par leur nom pour le système (`DP-1`), tels que l'enregistreur sait les filmer sans le portail.
+pub fn ecrans_branches() -> Vec<String> {
+    let Ok(s) = noyau::systeme::commande(enregistreur()).arg("--list-capture-options").stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&s.stdout)
+        .lines()
+        .filter_map(|l| l.split_once('|'))
+        .map(|(nom, _)| nom.trim().to_string())
+        .filter(|nom| !nom.is_empty())
+        .collect()
+}
+
+/// L'enregistreur d'un écran (`w` : son nom, ou `portal`) ; `son` : le bureau et le micro, sur deux pistes.
+fn commande_enregistreur(w: &str, son: bool) -> Command {
+    let mut commande = noyau::systeme::commande(enregistreur());
+    commande.args(["-w", w, "-f", "30", "-cursor", "yes", "-c", "mp4"]);
+    if son {
+        commande.args(["-ac", "aac", "-ab", "192", "-a", "default_output", "-a", "default_input"]);
+    }
+    commande.args(["-write-first-frame-ts", "yes"]);
+    commande
 }
 
 pub enum Fin {
@@ -90,17 +133,36 @@ impl Capture {
     /// VerdierCAM passe le sien depuis le 25/11/2026 (`portail-verdiercam`), pour filmer sans rien demander.
     /// `avec_decompte` : les trois bips avant de filmer.
     pub fn lancer(dossier: &Path, jeton: Option<&Path>, avec_decompte: bool) -> Result<Self, String> {
-        let programme = std::env::var_os("MONTEUR2_ECRAN").unwrap_or_else(|| "gpu-screen-recorder".into());
-        let partiel = dossier.join(format!("capture {}.partiel.mp4", noyau::maintenant().replace([':', '/'], "-")));
-        let mut commande = noyau::systeme::commande(&programme);
-        commande
-            .args(["-w", "portal", "-f", "30", "-cursor", "yes", "-c", "mp4", "-ac", "aac", "-ab", "192"])
-            .args(["-a", "default_output", "-a", "default_input"])
-            .args(["-write-first-frame-ts", "yes"]);
+        let mut commande = commande_enregistreur("portal", true);
         match jeton {
             Some(j) => commande.args(["-restore-portal-session", "yes", "-portal-session-token-filepath"]).arg(j),
             None => commande.args(["-restore-portal-session", "no"]),
         };
+        Self::demarrer(dossier, commande, avec_decompte)
+    }
+
+    /// Chaque écran à part, par son nom, sans la boîte du portail ; le son va avec le premier.
+    pub fn lancer_ecrans(dossier: &Path, noms: &[String], avec_decompte: bool) -> Result<Self, String> {
+        let [premier, suivants @ ..] = noms else { return Err("aucun écran à filmer".into()) };
+        let mut capture = Self::demarrer(dossier, commande_enregistreur(premier, true), avec_decompte)?;
+        capture.premier = Some(premier.clone());
+        for nom in suivants {
+            let partiel = capture.partiel.with_file_name(format!("{} {nom}.partiel.mp4", capture.partiel.file_stem().unwrap_or_default().to_string_lossy().trim_end_matches(".partiel")));
+            let enfant = commande_enregistreur(nom, false)
+                .arg("-o")
+                .arg(&partiel)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("gpu-screen-recorder n'a pas pu filmer {nom} : {e}"))?;
+            capture.autres.push(Autre { enfant, partiel, nom: nom.clone() });
+        }
+        Ok(capture)
+    }
+
+    fn demarrer(dossier: &Path, mut commande: Command, avec_decompte: bool) -> Result<Self, String> {
+        let partiel = dossier.join(format!("capture {}.partiel.mp4", noyau::maintenant().replace([':', '/'], "-")));
         let mut enfant = commande
             .arg("-o")
             .arg(&partiel)
@@ -123,7 +185,27 @@ impl Capture {
                 }
             });
         }
-        Ok(Self { enfant, partiel, dossier: dossier.to_path_buf(), micro: media::sons::Micro::lancer(SEUIL_MUET), decompte: None, decale: 0.0, avec_decompte, debut: None, lancee: Instant::now(), duree: None, stoppee: false, arret: None, relances: 0, fini: false, derniere_ligne, travail: None })
+        Ok(Self { enfant, partiel, dossier: dossier.to_path_buf(), micro: media::sons::Micro::lancer(SEUIL_MUET), decompte: None, decale: 0.0, avec_decompte, debut: None, lancee: Instant::now(), duree: None, stoppee: false, arret: None, relances: 0, fini: false, derniere_ligne, travail: None, premier: None, autres: Vec::new() })
+    }
+
+    /// Le même signal à tous les enregistreurs.
+    fn signaler(&self, nom: &str) {
+        signal(&self.enfant, nom);
+        for a in &self.autres {
+            signal(&a.enfant, nom);
+        }
+    }
+
+    fn tuer(&mut self) {
+        let _ = self.enfant.kill();
+        for a in &mut self.autres {
+            let _ = a.enfant.kill();
+        }
+    }
+
+    /// Chaque enregistreur a sa première image : le décompte peut commencer pour tous en même temps.
+    fn premieres_images(&self) -> bool {
+        horodatage_du(&self.partiel).exists() && self.autres.iter().all(|a| horodatage_du(&a.partiel).exists())
     }
 
     /// Les secondes passées à attendre le choix de la fenêtre dans le dialogue du portail ; `None` une fois choisie,
@@ -171,10 +253,10 @@ impl Capture {
         if !self.stoppee {
             self.stoppee = true;
             self.arret = Some(Instant::now());
-            signal(&self.enfant, "-INT");
+            self.signaler("-INT");
         } else if !self.fini {
             self.relances = 2;
-            let _ = self.enfant.kill();
+            self.tuer();
         }
     }
 
@@ -188,11 +270,11 @@ impl Capture {
         if let Some((recu, _)) = &self.travail {
             return recu.try_recv().ok();
         }
-        if !self.avec_decompte && self.debut.is_none() && !self.stoppee && horodatage_du(&self.partiel).exists() {
+        if !self.avec_decompte && self.debut.is_none() && !self.stoppee && self.premieres_images() {
             self.debut = Some(Instant::now());
         }
-        if self.avec_decompte && self.decompte.is_none() && !self.stoppee && horodatage_du(&self.partiel).exists() {
-            signal(&self.enfant, "-USR2");
+        if self.avec_decompte && self.decompte.is_none() && !self.stoppee && self.premieres_images() {
+            self.signaler("-USR2");
             self.decompte = Some(Instant::now());
             std::thread::spawn(|| media::sons::jouer_des_bips(&[660.0, 660.0, 990.0]));
         }
@@ -200,7 +282,7 @@ impl Capture {
             && d.elapsed().as_secs_f64() >= DECOMPTE
             && !self.stoppee
         {
-            signal(&self.enfant, "-USR2");
+            self.signaler("-USR2");
             self.decale = d.elapsed().as_secs_f64();
             self.debut = Some(Instant::now());
         }
@@ -208,10 +290,10 @@ impl Capture {
             let ecoule = a.elapsed().as_secs_f64();
             if ecoule >= 3.0 && self.relances == 0 {
                 self.relances = 1;
-                signal(&self.enfant, "-TERM");
+                self.signaler("-TERM");
             } else if ecoule >= 6.0 && self.relances == 1 {
                 self.relances = 2;
-                let _ = self.enfant.kill();
+                self.tuer();
             }
         }
         let etat = self.enfant.try_wait().ok()??;
@@ -224,22 +306,93 @@ impl Capture {
         }
         let (partiel, dossier, stoppee, reussi, decale) = (self.partiel.clone(), self.dossier.clone(), self.stoppee, etat.success(), self.decale);
         let ligne = self.derniere_ligne.lock().map(|l| l.clone()).unwrap_or_default();
+        let (premier, autres) = (self.premier.clone(), std::mem::take(&mut self.autres));
         let (envoi, recu) = mpsc::channel();
         let fil = std::thread::spawn(move || {
-            let _ = envoi.send(conclure(&partiel, &dossier, stoppee, reussi, decale, &ligne));
+            let _ = envoi.send(conclure(&partiel, &dossier, stoppee, reussi, decale, &ligne, premier, autres));
         });
         self.travail = Some((recu, fil));
         None
     }
 }
 
-fn conclure(partiel: &Path, dossier: &Path, stoppee: bool, reussi: bool, decale: f64, ligne: &str) -> Fin {
+/// Les autres enregistreurs, arrêtés avec le premier, finissent leur fichier : (nom, vidéo, heure de la première image).
+fn attendre_les_autres(autres: Vec<Autre>) -> Vec<(String, PathBuf, Option<f64>)> {
+    autres
+        .into_iter()
+        .map(|mut a| {
+            let limite = Instant::now() + Duration::from_secs(6);
+            while !matches!(a.enfant.try_wait(), Ok(Some(_))) {
+                if Instant::now() >= limite {
+                    let _ = a.enfant.kill();
+                    let _ = a.enfant.wait();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let ts = horodatage_du(&a.partiel);
+            let premiere = std::fs::read_to_string(&ts).ok().and_then(|t| noyau::videos::lire_premiere_image(&t));
+            let _ = std::fs::remove_file(&ts);
+            (a.nom, a.partiel, premiere)
+        })
+        .collect()
+}
+
+fn sonder(video: &Path) -> Option<noyau::videos::Infos> {
+    let commande = noyau::videos::commande_sonder(video);
+    let sortie = noyau::systeme::commande(&commande[0]).args(&commande[1..]).stdin(Stdio::null()).output().ok()?;
+    noyau::videos::lire_infos(&String::from_utf8_lossy(&sortie.stdout)).ok()
+}
+
+/// La prise de plusieurs écrans : les écrans bruts vont dans `écrans/`, à côté, et `cible` devient la vidéo qui suit la
+/// souris, le journal de VerdierCAM traduit posé à côté d'elle. Un seul écran utilisable : il reste la prise.
+fn coller_les_ecrans(cible: &Path, instant: f64, decale: f64, premier: &str, autres: Vec<(String, PathBuf, Option<f64>)>) -> Result<(), String> {
+    use noyau::ecrans::{self, Source};
+    let nom = cible.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let rangement = cible.with_file_name("écrans");
+    std::fs::create_dir_all(&rangement).map_err(|e| format!("{} : {e}", rangement.display()))?;
+    let brut = rangement.join(format!("{nom} {premier}.mp4"));
+    std::fs::rename(cible, &brut).map_err(|e| e.to_string())?;
+    let remettre = |e: String| {
+        let _ = std::fs::copy(&brut, cible);
+        e
+    };
+    let infos = sonder(&brut).ok_or_else(|| remettre(format!("{} illisible", brut.display())))?;
+    let mut sources = vec![Source { nom: premier.into(), chemin: brut.clone(), largeur: infos.largeur as u32, hauteur: infos.hauteur as u32, avance: 0.0 }];
+    for (ecran, partiel, premiere) in autres {
+        let Some(premiere) = premiere else {
+            let _ = std::fs::remove_file(&partiel);
+            continue;
+        };
+        let chemin = rangement.join(format!("{nom} {ecran}.mp4"));
+        if std::fs::rename(&partiel, &chemin).is_err() {
+            continue;
+        }
+        if let Some(i) = sonder(&chemin) {
+            // La pause du décompte vaut pour tous : chaque écran commence `decale` après sa première image.
+            sources.push(Source { nom: ecran, chemin, largeur: i.largeur as u32, hauteur: i.hauteur as u32, avance: instant - (premiere + decale) });
+        }
+    }
+    if sources.len() < 2 {
+        return std::fs::rename(&brut, cible).map_err(|e| e.to_string());
+    }
+    let journal = noyau::journal::trouver_journal(cible, infos.duree, &[noyau::systeme::donnees().join("gestes")]);
+    let decalage = journal.as_ref().map_or(0.0, |j| j.debut - instant);
+    ecrans::assembler(&sources, journal.as_ref(), decalage, infos.duree, cible).map(|_| ()).map_err(remettre)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn conclure(partiel: &Path, dossier: &Path, stoppee: bool, reussi: bool, decale: f64, ligne: &str, premier: Option<String>, autres: Vec<Autre>) -> Fin {
+    let autres = attendre_les_autres(autres);
     let ts = horodatage_du(partiel);
     // La pause du décompte n'est pas dans la vidéo : elle commence à la fin de cette pause.
     let premiere = std::fs::read_to_string(&ts).ok().and_then(|t| noyau::videos::lire_premiere_image(&t)).map(|t| t + decale);
     let _ = std::fs::remove_file(&ts);
     let Some(instant) = premiere else {
         let _ = std::fs::remove_file(partiel);
+        for (_, p, _) in &autres {
+            let _ = std::fs::remove_file(p);
+        }
         // Le dialogue refermé sans choisir fait aussi sortir le programme en erreur.
         return if stoppee || ligne.is_empty() || ligne.contains("canceled") || ligne.contains("cancelled") {
             Fin::Annulee
@@ -269,6 +422,11 @@ fn conclure(partiel: &Path, dossier: &Path, stoppee: bool, reussi: bool, decale:
     match son {
         Ok(()) => {
             let _ = std::fs::remove_file(partiel);
+            if let Some(premier) = premier.filter(|_| !autres.is_empty())
+                && let Err(e) = coller_les_ecrans(&cible, instant, decale, &premier, autres)
+            {
+                return Fin::Erreur(format!("Les écrans n'ont pas pu être collés ({e}) : la prise garde le premier, {}", cible.display()));
+            }
             Fin::Prise(cible, instant)
         }
         // La prise n'est pas perdue : ses deux pistes y sont, le rendu n'en lira que la première.
@@ -294,7 +452,8 @@ impl Drop for Capture {
                 if self.debut.is_none() {
                     let _ = std::fs::remove_file(horodatage_du(&self.partiel));
                 }
-                conclure(&self.partiel, &self.dossier, self.stoppee, e.success(), self.decale, &ligne);
+                let autres = std::mem::take(&mut self.autres);
+                conclure(&self.partiel, &self.dossier, self.stoppee, e.success(), self.decale, &ligne, self.premier.clone(), autres);
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -306,17 +465,21 @@ impl Drop for Capture {
 mod tests {
     use super::*;
 
+    /// Les contrôles de ce module posent chacun leur faux enregistreur dans `MONTEUR2_ECRAN` : un à la fois.
+    static ENREGISTREUR: Mutex<()> = Mutex::new(());
+
     /// VerdierCAM fermé pendant la prise (Christophe, 08/11/2026 : « je n'ai pas possibilité d'arrêter l'enregistrement du
     /// Monteur ») : un enregistreur qui ne répond plus à SIGINT doit quand même finir, sans quoi le bouton reste à
     /// « Arrêter » pour toujours. Un faux enregistreur qui ignore SIGINT le joue.
     #[test]
     fn un_enregistreur_sourd_finit_quand_meme() {
+        let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
         let dossier = std::env::temp_dir().join(format!("monteur-sourd-{}", std::process::id()));
         std::fs::create_dir_all(&dossier).unwrap();
         let faux = dossier.join("sourd.sh");
         std::fs::write(&faux, "#!/bin/sh\ntrap '' INT\nsleep 60\n").unwrap();
         Command::new("chmod").arg("+x").arg(&faux).status().unwrap();
-        // SAFETY : ce contrôle est le seul de ce module à lire MONTEUR2_ECRAN.
+        // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR).
         unsafe { std::env::set_var("MONTEUR2_ECRAN", &faux) };
         let mut c = Capture::lancer(&dossier, None, false).unwrap();
         std::thread::sleep(Duration::from_millis(500));   // que le faux ait posé son « trap » : sinon SIGINT l'abat
@@ -329,5 +492,67 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dossier);
         assert!(fin.is_some(), "l'enregistreur sourd tourne encore 15 s après « Arrêter »");
+    }
+
+    /// DEUX ÉCRANS (07/12/2026) : un faux enregistreur par écran, qui note sa première image puis, à SIGINT, écrit une
+    /// vidéo de 6 s, rouge avec deux pistes de son pour le premier, bleue et muette pour l'autre. La prise doit finir en
+    /// une vidéo avec le son, les deux écrans bruts rangés dans `écrans/`.
+    #[test]
+    fn deux_ecrans_font_une_prise() {
+        let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
+        let dossier = std::env::temp_dir().join(format!("monteur-deux-ecrans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let faux = dossier.join("faux.sh");
+        std::fs::write(
+            &faux,
+            r#"#!/bin/sh
+o=""; w=""; son=0
+while [ $# -gt 0 ]; do case "$1" in -o) o="$2"; shift;; -w) w="$2"; shift;; -a) son=1;; esac; shift; done
+fin=0
+trap 'fin=1' INT
+trap '' USR2
+printf 'x\nx %s\n' "$(date +%s%6N)" > "$o.ts"
+while [ $fin = 0 ]; do sleep 0.05; done
+if [ $son = 1 ]; then
+  ffmpeg -v error -y -f lavfi -i color=c=red:s=160x100:r=30:d=6 -f lavfi -i sine=d=6 -f lavfi -i sine=f=880:d=6 -map 0 -map 1 -map 2 -c:v libx264 -c:a aac "$o"
+else
+  ffmpeg -v error -y -f lavfi -i color=c=blue:s=160x90:r=30:d=6 -c:v libx264 "$o"
+fi
+"#,
+        )
+        .unwrap();
+        Command::new("chmod").arg("+x").arg(&faux).status().unwrap();
+        // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR).
+        unsafe { std::env::set_var("MONTEUR2_ECRAN", &faux) };
+        let mut c = Capture::lancer_ecrans(&dossier, &["DP-1".into(), "DP-2".into()], false).unwrap();
+        let limite = Instant::now() + Duration::from_secs(10);
+        while c.temps().is_none() && Instant::now() < limite {
+            assert!(c.suivre().is_none());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(c.temps().is_some(), "les deux premières images n'arrivent pas");
+        c.arreter();
+        let limite = Instant::now() + Duration::from_secs(60);
+        let mut fin = None;
+        while fin.is_none() && Instant::now() < limite {
+            fin = c.suivre();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let ecrans: Vec<String> = std::fs::read_dir(dossier.join("écrans"))
+            .map(|d| d.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        let prise = match fin {
+            Some(Fin::Prise(p, _)) => p,
+            Some(Fin::Erreur(e)) => panic!("{e}"),
+            _ => panic!("pas de prise"),
+        };
+        let infos = sonder(&prise).unwrap();
+        let _ = std::fs::remove_dir_all(&dossier);
+        assert_eq!(ecrans.len(), 2, "{ecrans:?}");
+        assert!(ecrans.iter().any(|n| n.ends_with(" DP-1.mp4")) && ecrans.iter().any(|n| n.ends_with(" DP-2.mp4")), "{ecrans:?}");
+        assert_eq!((infos.largeur, infos.hauteur), (160, 100), "la taille du plus grand écran");
+        assert!(infos.son, "le son de la prise");
+        assert!((infos.duree - 6.0).abs() < 0.5, "{} s", infos.duree);
     }
 }

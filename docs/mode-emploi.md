@@ -55,6 +55,13 @@ Deux boutons dans le ruban :
   les écrans en tête, celui ou celle filmé la dernière fois déjà choisi : Entrée pour le reprendre. Les gestes de
   VerdierCAM ne sont notés que s'il a été lancé par le bouton d'à côté.
 
+**Deux écrans** (sous Linux) : quand plusieurs écrans sont branchés, Filmer VerdierCAM les filme tous, sans
+demander. Par exemple, la 3D à côté de VerdierCAM sur le deuxième écran. À l'arrêt, le Monteur en fait une seule
+vidéo qui montre en entier **l'écran où est ta souris**. Un passage de moins de 2 secondes sur l'autre écran ne
+fait pas changer l'image. Si VerdierCAM ne note pas tes gestes, c'est l'écran où l'image bouge le plus qui est
+montré. Les vidéos de chaque écran sont gardées dans le dossier `écrans`, à côté de la prise. Coller les écrans
+réencode la vidéo : sur une longue prise, l'attente dure quelques minutes avant que la prise arrive.
+
 Et dans le menu Fichier, **Enregistrement simple** : une vidéo vite faite, sans décompte ni préparation, toujours
 dans Copies d'écran.
 
