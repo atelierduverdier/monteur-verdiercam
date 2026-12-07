@@ -1,0 +1,154 @@
+# Quinze idées pour un Monteur plus simple, plus efficace, plus riche (chantier, 07/12/2026)
+
+Christophe, 07/12/2026, depuis son téléphone : « comment pourrait-on encore améliorer ce monteur pour qu'il soit encore plus
+sympathique, efficace, avec plus d'options, plus simple d'utilisation ? Qu'est-ce que tu pourrais proposer ? » Puis, sur
+les quinze propositions : « on va prendre tout ce qu'il propose, on va le prendre et on va le faire dès maintenant,
+tranquillement ». Les choix recommandés ci-dessous sont donc pris d'office.
+
+Les idées partent de ses vraies prises :
+- le gnome, filmé pendant 30 min sans journal des gestes, avec un VerdierCAM lancé avant le Monteur ;
+- sa fin montée à la main : vidéos de la machine, photos, carton refait ;
+- 296 temps morts à trier ;
+- les cinq réels découpés à part ;
+- la boîte de KDE ;
+- les deux écrans.
+
+**Règles du chantier**
+- Une étape, un commit, avec des tests verts. On pousse au fil de l'eau.
+- Pas de nouvelle version publiée sans le mot de Christophe.
+- La partie VerdierCAM (idée 1) se fait sur une branche à part de verdiercam-imgui, partie de main. L'orchestrateur la
+  fusionne après la suite entière à 0 rouge et un G-code identique.
+
+## Les quinze idées et les choix pris
+
+### Plus simple
+
+1. **Les gestes notés, même si VerdierCAM est déjà ouvert** (moyen, deux dépôts).
+   - Ce qu'on voit : « Filmer VerdierCAM » sur un VerdierCAM déjà ouvert dit « gestes notés ✓ », sans avoir à le fermer.
+   - Choix : le Monteur pose une **demande**, un petit fichier `verdiercam-journal-video` dans le dossier d'exécution de
+     l'utilisateur (`$XDG_RUNTIME_DIR`, ou le dossier temporaire sous Windows). Le fichier contient le dossier où écrire
+     le journal.
+   - VerdierCAM regarde ce fichier une fois par seconde. S'il le trouve, et s'il n'écrit pas déjà de journal, il ouvre un
+     journal neuf (même format 1). Quand la demande disparaît, il le ferme. Le Monteur retire la demande à l'arrêt de la
+     prise.
+   - Le Monteur dit « gestes notés ✓ » quand un nouveau `gestes *.jsonl` apparaît dans les 3 s. Sinon (un VerdierCAM plus
+     ancien), il garde l'avertissement d'aujourd'hui.
+   - Rien ne change pour un VerdierCAM lancé par le Monteur.
+2. **Plus jamais la boîte de KDE** (petit à moyen ; Linux).
+   - Ce qu'on voit : on clique sur Filmer et ça filme, même avec un seul écran.
+   - Choix : « Filmer VerdierCAM » filme l'écran par son nom, comme pour les deux écrans (`-w DP-1`, sans portail). La
+     vidéo est ensuite recadrée sur la fenêtre de VerdierCAM, d'après sa place donnée par KWin (le même petit script que
+     pour retrouver une fenêtre, `deja_ouvert.rs`). Fenêtre plein écran ou place inconnue : l'écran entier.
+   - Le portail ne sert plus que de secours, si l'enregistreur refuse l'écran.
+3. **Un seul bouton Filmer, qui devine** (petit).
+   - Ce qu'on voit : un seul bouton Filmer dans le ruban. Une ligne dessous dit ce qu'il va faire : « VerdierCAM ouvert :
+     sa fenêtre, gestes notés », « VerdierCAM lancé et filmé », « deux écrans : la vidéo suivra ta souris ».
+   - Choix : « Filmer une autre fenêtre ou tout l'écran… » passe dans le menu Fichier, à côté d'Enregistrement simple.
+4. **La liste « Avant de rendre »** (petit).
+   - Ce qu'on voit : dans la boîte Rendre, ce qui manque est en rouge : vignette pas écrite, titre vide, carton de fin
+     absent, sous-titres pas relus (le texte n'a pas été ouvert). Un clic sur la ligne mène à l'endroit à remplir.
+   - Choix : la liste prévient sans bloquer. « Rendre quand même » reste possible.
+5. **Les vidéos et photos du téléphone d'un glisser** (moyen).
+   - Ce qu'on voit : on glisse des vidéos et des photos dans le Monteur. Elles se rangent à la fin de la prise, dans
+     l'ordre de leurs heures, avec 0,5 s de fondu entre chacune.
+   - Choix :
+     - le bruit de la machine est baissé à −26 LUFS, comme pour le gnome ;
+     - une photo dure 3,5 s, cadrée au centre ;
+     - chaque morceau se glisse et se raccourcit dans la ligne de temps, comme une vidéo intercalée ;
+     - l'heure d'un morceau vient de ses métadonnées ou de son nom (`VID_093905`).
+
+### Plus efficace
+
+6. **Des temps morts plus malins sans journal** (moyen).
+   - Ce qu'on voit : après « Préparer le montage », les longs moments sans voix et sans mouvement sont déjà coupés. Ceux
+     où la machine ou un calcul bouge tout seul passent en accéléré ×4. Il ne reste à cocher que les cas douteux.
+   - Choix (sans journal) :
+     - un silence d'au moins 4 s, où l'image bouge moins que le seuil d'immobilité : coupé d'office ;
+     - un silence où l'image bouge (déjà accéléré aujourd'hui) : accéléré d'office ;
+     - le reste : proposé, décoché, comme aujourd'hui.
+   - Avec journal, rien ne change.
+7. **Le montage prêt dès l'arrêt** (gros).
+   - Ce qu'on voit : quand on arrête la prise, les coupes, les zooms et les sous-titres sont déjà posés.
+   - Choix : pendant la prise, le Monteur analyse les minutes déjà écrites : silences, mouvement de l'image, voix pour les
+     sous-titres. À l'arrêt, il ne reste que la dernière minute.
+   - Cela demande une vidéo lisible pendant qu'elle s'écrit (un format en fragments). On fait d'abord un essai jetable
+     avec l'enregistreur ; sans ça, l'étape s'arrête là et le dit.
+8. **Un rendu plus rapide** (moyen).
+   - Ce qu'on voit : la barre de rendu avance environ deux fois plus vite.
+   - Choix : l'encodeur de la carte graphique quand ffmpeg en trouve un qui marche (essayé une fois sur une seconde
+     noire, au premier rendu ; le résultat est retenu). Sinon x264, comme aujourd'hui.
+   - Le préréglage Brouillon le prend toujours ; YouTube le prend avec un débit assez haut pour ne pas perdre en qualité.
+9. **Relire en 5 minutes** (petit).
+   - Ce qu'on voit : un bouton « ×2 » près de Lire. En relecture, la touche R pose une marque « à revoir » dans la ligne
+     de temps. Les marques se sautent avec Tab.
+10. **Les deux écrans collés sans attendre** (moyen).
+    - Ce qu'on voit : la prise s'ouvre tout de suite. Le collage des deux écrans se finit pendant qu'on monte, une barre
+      dit où il en est, et la prise se remplace d'elle-même quand il est fini.
+
+### Plus d'options
+
+11. **Les réels proposés tout seuls** (gros).
+    - Ce qu'on voit : un onglet « Réels » propose 3 à 5 extraits verticaux de 20 à 60 s, chacun avec sa phrase
+      d'accroche lue dans la transcription. On coche ceux qu'on garde, puis « Rendre les réels ».
+    - Choix pour trouver les extraits :
+      - un extrait commence au début d'une phrase et finit à la fin d'une phrase ;
+      - il est noté d'après la voix (une phrase avec un chiffre, une mesure ou une affirmation courte vaut plus), les
+        gestes et les zooms, et la pièce qui apparaît (mouvement d'image fort après un calme) ;
+      - les extraits ne se chevauchent pas.
+    - Choix pour le rendu :
+      - le préréglage « Court vertical 9:16 » existant, recadré sur le zoom en cours, sinon au centre ;
+      - de gros sous-titres en bas ;
+      - pas de vignette ni de carton (un réel tient tout seul).
+12. **Des chapitres automatiques** (petit, en grande partie déjà là).
+    - Ce qu'on voit : les chapitres Croquis, Usinage, Relief… posés d'après le journal, et « Insérer les chapitres »
+      dans YouTube.
+    - Choix : `chapitres_des_ateliers` existe déjà. L'étape les pose d'office à « Préparer le montage » quand il y a un
+      journal, sans écraser ceux qu'on a écrits. Les chapitres de moins de 10 s sont fusionnés, parce que YouTube les
+      refuse. Sans journal, aucun chapitre inventé.
+13. **Un modèle de fin réutilisable** (moyen).
+    - Ce qu'on voit : « Enregistrer comme fin d'atelier » garde la suite de la fin (morceaux, photos, carton). « Appliquer
+      la fin d'atelier » la remet à la vidéo suivante, en un clic.
+    - Choix : le modèle garde la forme (durées, fondus, niveau du son, carton), pas les fichiers. Pour les morceaux, il
+      propose les vidéos du téléphone glissées avec l'idée 5.
+14. **Les deux écrans ensemble, en option** (moyen).
+    - Ce qu'on voit : une case « Montrer l'autre écran en médaillon ». Elle met l'autre écran dans un coin, au quart de la
+      largeur, au lieu de basculer.
+    - Choix : la bascule reste d'office. Le médaillon va du côté où la souris n'est pas.
+15. **Une musique douce sous les passages sans voix** (moyen).
+    - Ce qu'on voit : dans l'inspecteur du montage, « Musique : choisir un fichier… ». Elle joue sous les passages sans
+      voix (les accélérés compris) et baisse toute seule sous la voix.
+    - Choix : seulement un fichier à lui (rien n'est fourni). Elle est baissée de 18 dB sous la voix, avec 1 s de fondu,
+      et coupée pendant le carton.
+
+## Le plan, dans l'ordre
+
+Les priorités d'abord (1, 4, 2, 6, 11), puis le reste du plus petit au plus gros (12, 3, 9, 5, 13, 14, 15, 10, 8, 7).
+Chaque étape a ses contrôles. Un contrôle neuf est saboté une fois pour le voir rouge.
+
+| Étape | Idée | Contrôles |
+|---|---|---|
+| A | 1, côté VerdierCAM (branche `journal-sur-demande`) | un scénario : la demande posée pendant la prise ouvre un journal, la demande retirée le ferme (ligne « fin ») ; sans demande, rien d'écrit. Puis la suite entière, et un G-code identique sur 5 016 programmes |
+| B | 1, côté Monteur | test noyau : le chemin de la demande et son contenu ; test appli avec un faux VerdierCAM (un script qui écrit un journal quand la demande paraît) : « gestes notés ✓ », la demande retirée à l'arrêt ; sans réponse, l'avertissement d'aujourd'hui |
+| C | 4 | test noyau `avant_de_rendre` : chaque manque (vignette, titre, carton, texte pas relu) dit une fois ; rien quand tout est là |
+| D | 2 | test noyau : le recadrage d'après la place de la fenêtre (dedans, dehors, plein écran) ; test appli : un faux enregistreur filmé par son nom, la commande de recadrage |
+| E | 6 | test noyau sur des silences et un mouvement fabriqués : immobile coupé d'office, mouvement accéléré, court laissé proposé ; avec journal, rien de changé |
+| F | 11 | test noyau : les extraits sur une transcription et des zooms fabriqués (bornés aux phrases, 20 à 60 s, sans chevauchement, les mieux notés d'abord) ; test de rendu sur une petite vidéo : 1080 × 1920, durée, son |
+| G | 12 | test noyau : chapitres d'office, ceux qu'on a écrits gardés, moins de 10 s fusionnés |
+| H | 3 | test appli : la ligne dit le bon cas (ouvert, à lancer, deux écrans) |
+| I | 9 | test noyau : la marque posée, sautée avec Tab, gardée dans le projet |
+| J | 5 | test noyau : ordre par l'heure (métadonnée, nom de fichier), durée d'une photo ; test de rendu : fondu, niveau du son |
+| K | 13 | test noyau : le modèle enregistré, relu, appliqué |
+| L | 14 | test noyau : la place du médaillon selon la souris ; test de rendu sur deux couleurs |
+| M | 15 | test de rendu : la musique sous un silence, baissée sous un son de voix fabriqué |
+| N | 10 | test appli : la prise ouverte avant la fin du collage, puis remplacée |
+| O | 8 | test : l'essai de l'encodeur retenu, le repli sur x264 quand l'encodeur échoue |
+| P | 7 | l'essai jetable d'abord (vidéo lisible pendant qu'elle s'écrit) ; puis test : l'analyse par tranches donne les mêmes coupes que l'analyse entière |
+
+À chaque étape :
+- le mode d'emploi (`docs/mode-emploi.md`) est mis à jour ;
+- un court rapport part à l'orchestrateur après chaque groupe : A–B, C–D, E–F, puis le reste ;
+- les constructions restent au débogage, à -j4, et seulement quand l'orchestrateur a dit « à toi ».
+
+## Ce qui n'est pas fait
+
+Rien pour l'instant : le chantier commence le 07/12/2026.
