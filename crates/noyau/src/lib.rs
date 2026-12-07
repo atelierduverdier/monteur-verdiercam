@@ -7,6 +7,7 @@
 pub mod analyse;
 pub mod arrondi;
 pub mod description;
+pub mod ecrans;
 pub mod ecriture;
 pub mod fiches;
 pub mod journal;
