@@ -74,7 +74,12 @@ Brancher le deuxième écran (aujourd'hui, seul DP-1 en 1920 × 1200 est allumé
 - Étape 2 : faite (`crates/appli/src/capture.rs`). `Capture::lancer_ecrans` lance un enregistreur par écran. Le
   décompte attend la première image de tous les écrans. À l'arrêt, les écrans bruts vont dans `écrans/`, puis la
   prise est collée. Un faux enregistreur vérifie le tout (`deux_ecrans_font_une_prise`).
-- Étape 1 (VerdierCAM) : sur la branche `journal-deux-ecrans` du dépôt de VerdierCAM, pas encore construite. En
-  attendant, une prise sur deux écrans suit l'écran où l'image bouge.
+- Étape 1 (VerdierCAM) : commit 2950851a, sur la branche `journal-deux-ecrans` du dépôt de VerdierCAM (poussée). Le
+  compilateur a relu les trois fichiers touchés (`-fsyntax-only`), mais rien n'est construit ni fusionné. Le contrôle
+  `journal_video_relu` exige désormais la ligne `ecran`. En attendant cette version de VerdierCAM, une prise sur deux
+  écrans suit l'écran où l'image bouge.
+- À vérifier au premier essai : le nom que SDL donne à l'écran sous KDE Wayland (`SDL_GetDisplayName`). S'il ne vaut
+  pas « DP-1 » comme pour l'enregistreur, le Monteur retrouve l'écran par sa taille quand les deux tailles
+  diffèrent ; sinon il choisit d'après le mouvement de l'image.
 - Étape 4 (Windows) : à faire.
 
