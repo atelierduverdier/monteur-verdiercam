@@ -100,7 +100,7 @@ impl crate::Monteur {
         ligne(ui, true, "Langue des sous-titres", &format!("{nom_langue} (Montage › Langue des sous-titres)"));
         let verdiercam = noyau::systeme::verdiercam();
         let trouve = verdiercam.is_file();
-        ligne(ui, trouve, "VerdierCAM", &if trouve { verdiercam.display().to_string() } else { "introuvable : Filmer VerdierCAM le demandera".into() });
+        ligne(ui, trouve, "VerdierCAM", &if trouve { verdiercam.display().to_string() } else { "introuvable : Filmer le demandera".into() });
         if !trouve {
             ui.same_line();
             if ui.small_button("Choisir…") {

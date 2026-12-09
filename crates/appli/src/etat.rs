@@ -700,6 +700,14 @@ fn preparer(video: &Path, mut m: Montage) -> Result<Prepare, String> {
     m.coupes.retain(|c| c.origine != "temps mort");
     m.coupes.extend(nouvelles);
     m.trier();
+    // Idée 12 : les chapitres des ateliers visités, d'office, une fois les coupes posées (les 10 s se comptent monté).
+    if let Some(j) = &j {
+        let proposes = analyse::chapitres_des_ateliers(j, &m, video);
+        let poses = noyau::sous_titres::poser_chapitres(&mut m, proposes);
+        if poses > 0 {
+            compte.push(format!("{poses} chapitre(s) d'après les ateliers visités"));
+        }
+    }
     compte.extend(note_whisper);
     compte.insert(
         0,

@@ -261,6 +261,9 @@ struct Monteur {
     fenetre_rendre: bool,
     pre_choisi: usize,
     reels: Option<Reels>,
+    /// La ligne à côté de Filmer (idée 3), et quand elle a été devinée ; la suivante, en cours.
+    devine: Option<(std::time::Instant, String)>,
+    devine_recu: Option<Receiver<String>>,
     voix: voix::FenetreVoix,
     /// L'écran en train d'être filmé.
     capture: Option<capture::Capture>,
@@ -355,6 +358,32 @@ fn ranger_webcam(video: &Path, debut: f64, webcam: Result<(PathBuf, f64), String
         Ok(()) => " Webcam filmée aussi.".into(),
         Err(e) => format!(" Webcam filmée, mais le montage ne s'écrit pas : {e}"),
     }
+}
+
+/// UN SEUL BOUTON FILMER, QUI DEVINE (07/12/2026, `docs/quinze-idees.md`, idée 3). La ligne à côté du bouton : ce
+/// qu'un clic va faire. `ouvert` : VerdierCAM déjà ouvert, et s'il note déjà ses gestes ; `ecrans` : les écrans
+/// branchés ; `trouve` : le Monteur sait où est VerdierCAM.
+fn ligne_filmer(ouvert: Option<bool>, ecrans: usize, trouve: bool) -> String {
+    let suite = if ecrans >= 2 { format!(" · {ecrans} écrans : la vidéo suivra ta souris") } else { String::new() };
+    match ouvert {
+        Some(true) => format!("VerdierCAM ouvert : sa fenêtre, gestes notés{suite}"),
+        Some(false) => format!("VerdierCAM ouvert : sa fenêtre, on lui demande ses gestes{suite}"),
+        None if trouve => format!("VerdierCAM lancé et filmé{suite}"),
+        None => "VerdierCAM introuvable : un clic demande où il est".into(),
+    }
+}
+
+/// Ce que Filmer va faire, lu sur ce poste. Lent (l'enregistreur liste les écrans) : appelé en fond.
+#[cfg(not(windows))]
+fn deviner_filmer(gestes: &Path) -> String {
+    ligne_filmer(noyau::systeme::verdiercam_ouvert(gestes), capture::ecrans_branches().len(), noyau::systeme::verdiercam().exists())
+}
+
+/// Sous Windows, un seul écran est filmé ; un VerdierCAM ouvert reçoit la demande de journal.
+#[cfg(windows)]
+fn deviner_filmer(_gestes: &Path) -> String {
+    let ouvert = capture::fenetre_du_programme(&nom_verdiercam()).map(|_| false);
+    ligne_filmer(ouvert, 1, noyau::systeme::verdiercam().exists())
 }
 
 /// La fin du message quand on filme un VerdierCAM déjà ouvert.
@@ -587,6 +616,8 @@ impl Monteur {
             fenetre_rendre: false,
             pre_choisi: 0,
             reels: None,
+            devine: None,
+            devine_recu: None,
             voix: voix::FenetreVoix::new(&chemin_voix()),
             capture: None,
             capture_prevue: None,
@@ -1947,13 +1978,17 @@ impl Monteur {
                 }
             }
         } else {
-            if outil(ui, "##filmer", Icone::Filmer, "Filmer", charte::ERREUR, Allure::Simple, "Filme une fenêtre, ou tout l'écran pour en montrer plusieurs : le choix s'ouvre à chaque fois. Les gestes de VerdierCAM ne sont notés que s'il a été lancé par Filmer VerdierCAM. La prise arrive dans la liste. Fichier › Enregistrement simple pour une vidéo vite faite dans Copies d'écran.") {
-                self.capture_prevue = None;
-                self.filmer_ecran();
-            }
-            ui.same_line();
-            if outil(ui, "##verdier", Icone::Verdier, "Filmer VerdierCAM", t, Allure::Simple, "Lance VerdierCAM et l'enregistrement : ses gestes sont notés pour préparer le montage. Déjà ouvert, il n'est pas relancé : sa fenêtre est filmée telle quelle.") {
+            // UN SEUL BOUTON (07/12/2026, idée 3) : il filme VerdierCAM, et la ligne à côté dit comment. Une autre
+            // fenêtre ou tout l'écran : Fichier › Filmer une autre fenêtre ou tout l'écran.
+            self.suivre_devine();
+            if outil(ui, "##filmer", Icone::Filmer, "Filmer", charte::ERREUR, Allure::Simple, "Filme VerdierCAM : lancé s'il n'est pas ouvert, sa fenêtre telle quelle s'il l'est. Ses gestes sont notés pour préparer le montage. Une autre fenêtre : menu Fichier.") {
                 self.filmer();
+            }
+            if let Some((_, ligne)) = &self.devine {
+                ui.same_line();
+                let p = ui.cursor_pos();
+                ui.set_cursor_pos([p[0], p[1] + 7.0]);
+                ui.text_colored(charte::c(charte::TEXT_2), ligne);
             }
         }
         let Some(p) = &mut self.prise else { return };
@@ -1964,6 +1999,25 @@ impl Monteur {
         ui.same_line();
         if outil(ui, "##retablir", Icone::Retablir, "Rétablir", t, Allure::Simple, "Ctrl+Maj+Z") {
             p.refaire();
+        }
+    }
+
+    /// La ligne à côté de Filmer, devinée en fond toutes les 2 s.
+    fn suivre_devine(&mut self) {
+        if let Some(r) = &self.devine_recu
+            && let Ok(ligne) = r.try_recv()
+        {
+            self.devine = Some((std::time::Instant::now(), ligne));
+            self.devine_recu = None;
+        }
+        let vieille = self.devine.as_ref().is_none_or(|(quand, _)| quand.elapsed().as_secs_f64() >= 2.0);
+        if vieille && self.devine_recu.is_none() {
+            let (envoi, recu) = mpsc::channel();
+            let gestes = chemin_fiches().with_file_name("gestes");
+            std::thread::spawn(move || {
+                let _ = envoi.send(deviner_filmer(&gestes));
+            });
+            self.devine_recu = Some(recu);
         }
     }
 
@@ -2858,6 +2912,11 @@ impl Application for Monteur {
                     self.fenetre_rendre = true;
                 }
                 ui.separator();
+                // Hors du ruban depuis l'idée 3 (07/12/2026) : le bouton Filmer y filme VerdierCAM.
+                if ui.menu_item_enabled_selected_no_shortcut("Filmer une autre fenêtre ou tout l'écran…", false, self.capture.is_none()) {
+                    self.capture_prevue = None;
+                    self.filmer_ecran();
+                }
                 // Hors du ruban depuis le 23/11/2026 : il y doublait « Filmer » (alors « Filmer une fenêtre ») (Christophe : « j'ai
                 // l'impression que 2 font double emploi »). Il reste ici, pour une vidéo vite faite d'un bug.
                 if ui.menu_item_enabled_selected_no_shortcut("Enregistrement simple…", false, self.capture.is_none()) {
@@ -3311,5 +3370,16 @@ exit 1
         assert!(!demande.exists(), "une demande sans réponse ne reste pas");
         unsafe { std::env::remove_var("VCAM_DEMANDE_JOURNAL") };
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// UN SEUL BOUTON FILMER (idée 3) : la ligne dit le bon cas.
+    #[test]
+    fn la_ligne_de_filmer_dit_le_bon_cas() {
+        assert_eq!(ligne_filmer(Some(true), 1, true), "VerdierCAM ouvert : sa fenêtre, gestes notés");
+        assert_eq!(ligne_filmer(Some(false), 1, true), "VerdierCAM ouvert : sa fenêtre, on lui demande ses gestes");
+        assert_eq!(ligne_filmer(None, 1, true), "VerdierCAM lancé et filmé");
+        assert_eq!(ligne_filmer(None, 2, true), "VerdierCAM lancé et filmé · 2 écrans : la vidéo suivra ta souris");
+        assert_eq!(ligne_filmer(Some(true), 2, true), "VerdierCAM ouvert : sa fenêtre, gestes notés · 2 écrans : la vidéo suivra ta souris");
+        assert!(ligne_filmer(None, 1, false).starts_with("VerdierCAM introuvable"));
     }
 }

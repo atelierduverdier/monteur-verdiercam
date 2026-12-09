@@ -16,7 +16,7 @@ changer sous Linux : mêmes dossiers, même verrou que le Monteur 1, même dialo
 | verrou lu dans `/proc` seul | en plus, le fichier reste verrouillé par le système (`File::try_lock`) : sous Windows c'est lui qui compte, et un plantage le lâche | `noyau::verrou` |
 | deuxième lancement : « déjà ouvert » sur la sortie d'erreur, invisible depuis le menu | la fenêtre du premier vient : un script confié à KWin sous KDE (la fenêtre du processus noté dans le verrou), `SetForegroundWindow` sous Windows (la fenêtre retrouvée à son titre) ; sinon une notification, ou une boîte sous Windows | `deja_ouvert.rs` |
 
-**VerdierCAM introuvable** : Filmer VerdierCAM ouvre le dialogue « Où est VerdierCAM ? » et note le
+**VerdierCAM introuvable** : Filmer ouvre le dialogue « Où est VerdierCAM ? » et note le
 choix dans `monteur/verdiercam`. Ordre de recherche : `MONTEUR_VERDIERCAM`, ce choix, à côté du
 Monteur (`VerdierCAM.exe` ou `VerdierCAM.AppImage`), puis `~/VerdierCAM/programmes/` sous Linux.
 
@@ -34,7 +34,7 @@ pas de console (`windows_subsystem`) ; les plantages vont dans `monteur2-plantag
   une vidéo à deux pistes : vignette écrite (JPEG 1280 × 720 valide), décompte joué, vu-mètre de
   −53 à −28 dB sur le vrai micro, prise conclue avec son son mêlé en une piste, puis mise à la
   corbeille (celle du dossier jetable, avec ses `.trashinfo`). nanoKONTROL2 relié, raccourci prêt.
-- Le dialogue de fichiers : avec un `HOME` jetable, Filmer VerdierCAM ouvre « Où est VerdierCAM ? »,
+- Le dialogue de fichiers : avec un `HOME` jetable, Filmer ouvre « Où est VerdierCAM ? »,
   le dialogue de KDE passé par le portail, dans le KWin virtuel (le déroulé ne le pilote pas plus loin).
 - Le chemin du socket de KWin est limité à 108 octets : le dossier passé à `voir-fenetre.sh` doit
   être court.

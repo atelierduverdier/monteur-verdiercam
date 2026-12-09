@@ -376,6 +376,56 @@ pub fn problemes_chapitres(m: &Montage) -> Vec<String> {
     p
 }
 
+/// YouTube refuse un chapitre plus court.
+pub const CHAPITRE_MIN: f64 = 10.0;
+
+/// LES CHAPITRES D'OFFICE (07/12/2026, `docs/quinze-idees.md`, idée 12) : « Préparer le montage » pose les chapitres
+/// des ateliers visités (`analyse::chapitres_des_ateliers`) sans rien retirer de ce qui est déjà là. Un chapitre
+/// proposé à moins de 10 s (montées) d'un chapitre déjà posé, à la main ou par une préparation d'avant, est laissé.
+/// Puis un chapitre proposé qui durerait moins de 10 s est fusionné avec son voisin, parce que YouTube le refuserait :
+/// il s'efface, et le chapitre d'avant le couvre (au début de la vidéo, c'est le suivant qui s'efface). Deux chapitres
+/// écrits à la main ne sont jamais touchés. Rend le nombre de chapitres posés.
+pub fn poser_chapitres(m: &mut Montage, mut proposes: Vec<crate::montage::Chapitre>) -> usize {
+    let tm = |m: &Montage, t: f64| temps_dans_le_montage(m, t);
+    proposes.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let deja: Vec<f64> = m.chapitres.iter().map(|c| tm(m, c.t)).collect();
+    // (temps monté, chapitre, proposé)
+    let mut tous: Vec<(f64, crate::montage::Chapitre, bool)> = m.chapitres.iter().cloned().map(|c| (tm(m, c.t), c, false)).collect();
+    for c in proposes {
+        let t = tm(m, c.t);
+        if !deja.iter().any(|&d| (d - t).abs() < CHAPITRE_MIN) {
+            tous.push((t, c, true));
+        }
+    }
+    tous.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let fin = m.duree_montee();
+    loop {
+        let court = (0..tous.len()).find_map(|i| {
+            let duree = tous.get(i + 1).map_or(fin, |s| s.0) - tous[i].0;
+            if duree >= CHAPITRE_MIN {
+                return None;
+            }
+            if tous[i].2 && (i > 0 || i + 1 == tous.len()) {
+                Some(i)
+            } else if tous.get(i + 1).is_some_and(|s| s.2) {
+                Some(i + 1)
+            } else {
+                None
+            }
+        });
+        match court {
+            Some(i) => {
+                tous.remove(i);
+            }
+            None => break,
+        }
+    }
+    let poses = tous.iter().filter(|c| c.2).count();
+    m.chapitres = tous.into_iter().map(|c| c.1).collect();
+    m.trier();
+    poses
+}
+
 /// La description où remplacer les chapitres : les anciennes lignes « 1:02 Titre » retirées, le
 /// bloc neuf à la fin du texte.
 pub fn inserer_chapitres(texte: &str, chapitres: &str) -> String {
@@ -387,6 +437,68 @@ pub fn inserer_chapitres(texte: &str, chapitres: &str) -> String {
     let reste = reste.join("\n");
     let reste = reste.trim();
     if reste.is_empty() { chapitres.to_string() } else { format!("{reste}\n\n{chapitres}") }
+}
+
+#[cfg(test)]
+mod tests_chapitres {
+    use super::*;
+    use crate::montage::{Chapitre, Coupe};
+
+    fn ch(t: f64, titre: &str, origine: &str) -> Chapitre {
+        Chapitre { t, titre: titre.into(), origine: origine.into(), autres: Default::default() }
+    }
+
+    fn proposes() -> Vec<Chapitre> {
+        [(0.0, "Croquis"), (5.0, "Usinage"), (60.0, "Relief"), (200.0, "Usinage"), (295.0, "Relief")]
+            .iter()
+            .map(|&(t, titre)| ch(t, titre, "journal"))
+            .collect()
+    }
+
+    fn liste(m: &Montage) -> Vec<(f64, &str)> {
+        m.chapitres.iter().map(|c| (c.t, c.titre.as_str())).collect()
+    }
+
+    #[test]
+    fn les_courts_fusionnes_les_ecrits_gardes() {
+        let mut m = Montage { duree: 300.0, ..Default::default() };
+        assert_eq!(poser_chapitres(&mut m, proposes()), 3);
+        assert_eq!(liste(&m), vec![(0.0, "Croquis"), (60.0, "Relief"), (200.0, "Usinage")]);
+        assert!(problemes_chapitres(&m).is_empty(), "{:?}", problemes_chapitres(&m));
+        // Une seconde préparation ne double rien.
+        assert_eq!(poser_chapitres(&mut m, proposes()), 0);
+        assert_eq!(m.chapitres.len(), 3);
+
+        // Écrits à la main : gardés, même à 5 s l'un de l'autre ; le proposé tout près s'efface devant eux.
+        let mut m = Montage { duree: 300.0, ..Default::default() };
+        m.chapitres = vec![ch(62.0, "Mon relief", "main"), ch(100.0, "A", "main"), ch(105.0, "B", "main")];
+        assert_eq!(poser_chapitres(&mut m, proposes()), 2);
+        assert_eq!(liste(&m), vec![(0.0, "Croquis"), (62.0, "Mon relief"), (100.0, "A"), (105.0, "B"), (200.0, "Usinage")]);
+
+        // Un proposé tout au début, à 5 s d'un chapitre écrit : laissé. La fusion seule le garderait (rien ne le couvre
+        // avant lui, et le suivant est écrit à la main), pour un chapitre de 5 s.
+        let mut m = Montage { duree: 300.0, ..Default::default() };
+        m.chapitres = vec![ch(5.0, "Mon début", "main")];
+        assert_eq!(poser_chapitres(&mut m, vec![ch(0.0, "Croquis", "journal"), ch(100.0, "Usinage", "journal")]), 1);
+        assert_eq!(liste(&m), vec![(5.0, "Mon début"), (100.0, "Usinage")]);
+    }
+
+    #[test]
+    fn les_dix_secondes_se_comptent_une_fois_monte() {
+        let mut m = Montage { duree: 300.0, ..Default::default() };
+        m.coupes.push(Coupe { debut: 62.0, fin: 199.0, active: true, origine: "temps mort".into(), vitesse: 0.0, autres: Default::default() });
+        poser_chapitres(&mut m, proposes());
+        // Relief (60) et Usinage (200) ne sont plus qu'à 3 s : Relief s'efface, Croquis le couvre.
+        assert_eq!(liste(&m), vec![(0.0, "Croquis"), (200.0, "Usinage")]);
+    }
+
+    #[test]
+    fn sans_proposition_rien_ne_bouge() {
+        let mut m = Montage { duree: 300.0, ..Default::default() };
+        m.chapitres = vec![ch(0.0, "Début", "main"), ch(4.0, "Trop tôt", "main")];
+        assert_eq!(poser_chapitres(&mut m, Vec::new()), 0);
+        assert_eq!(m.chapitres.len(), 2);
+    }
 }
 
 #[cfg(test)]

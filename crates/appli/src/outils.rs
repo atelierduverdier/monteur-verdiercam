@@ -12,7 +12,6 @@ pub enum Icone {
     Rendre,
     Voix,
     Filmer,
-    Verdier,
     Annuler,
     Retablir,
     Couper,
@@ -118,11 +117,6 @@ fn dessiner(ui: &Ui, icone: Icone, c: [f32; 2], encre: u32) {
         Icone::Filmer => {
             dl.add_circle(p(0.0, 0.0), 8.0, e).thickness(1.6).build();
             dl.add_circle(p(0.0, 0.0), 4.0, e).filled(true).build();
-        }
-        Icone::Verdier => {
-            cadre(-9.0, -7.0, 9.0, 7.0);
-            trait_(-9.0, -3.5, 9.0, -3.5);
-            dl.add_circle(p(0.0, 2.0), 2.5, e).filled(true).build();
         }
         Icone::Annuler => boucle(1.0),
         Icone::Retablir => boucle(-1.0),

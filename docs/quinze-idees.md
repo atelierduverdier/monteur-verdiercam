@@ -185,7 +185,8 @@ Sur la branche `claude/quinze-idees` du Monteur ; rien n'est poussé, rien n'est
 | D | commitée | noyau `la_place_de_la_fenetre_devient_une_zone` ; appli `la_fenetre_se_filme_a_sa_place` (les arguments de l'enregistreur) ; sabotés : la zone en tailles impaires, la zone pas passée à l'enregistreur. Le script de KWin n'a pas encore été essayé sur le vrai bureau : à voir au premier essai |
 | E | commitée | noyau `temps_morts::tests` (immobile coupé, mouvement accéléré, court ou un peu bougé laissé proposé ; avec journal rien ne change) ; saboté : un long silence coupé même quand l'image bouge |
 | F | commitée | noyau `reels::tests` (bornés aux phrases, 20 à 60 s, sans chevauchement, les mieux notés d'abord, la pièce qui apparaît, le cadre dans l'image, le montage borné sans carton), `un_reel_rendu_suit_sa_prise` ; rendu `reel_vertical_recadre` (1080 × 1920, 3 s, son, recadré du côté de l'action) ; sabotés : les chevauchements acceptés, le recadrage toujours à gauche, le réel qui ne suit plus sa prise |
-| G, H | écrites le 07/12, construites et vertes ensemble le 09/12, à commiter ensemble | |
+| G | commitée | noyau `tests_chapitres` (posés d'office, ceux qu'on a écrits gardés, moins de 10 s fusionnés, comptés une fois monté) ; sabotés : les proposés tout près d'un chapitre déjà posé gardés (resté vert d'abord : la fusion le couvrait ; un cas ajouté, où seul ce filtre compte, l'a rendu rouge), la fusion arrêtée |
+| H | commitée | appli `la_ligne_de_filmer_dit_le_bon_cas` ; saboté : la ligne qui oublie les deux écrans |
 | Q | à écrire | |
 
 ## Ce qui n'est pas fait

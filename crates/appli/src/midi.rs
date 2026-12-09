@@ -579,7 +579,8 @@ impl crate::Monteur {
                 if let Some(c) = &mut self.capture {
                     c.arreter();
                 } else if self.capture_prevue.is_none() {
-                    self.filmer_ecran();
+                    // Comme le bouton Filmer du ruban depuis l'idée 3 (07/12/2026) : VerdierCAM.
+                    self.filmer();
                 }
                 return;
             }

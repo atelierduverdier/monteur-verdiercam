@@ -42,22 +42,26 @@ venir sa fenêtre ; si le bureau ne le permet pas, une notification (une boîte 
 
 ## Filmer
 
-Deux boutons dans le ruban :
+Le bouton **Filmer** du ruban filme VerdierCAM. La ligne à côté dit ce qu'il va faire : « VerdierCAM ouvert : sa
+fenêtre, gestes notés », « VerdierCAM lancé et filmé », et avec deux écrans « la vidéo suivra ta souris ».
 
-- **Filmer VerdierCAM** (le meilleur) : le Monteur lance VerdierCAM et filme sa fenêtre. VerdierCAM note alors
-  chacun de tes gestes (clics, réglages, boîtes ouvertes) : c'est d'eux que naissent les zooms et les étiquettes.
-  Sa fenêtre est filmée sans rien demander : sous Linux, KDE dit au Monteur où elle est, et l'enregistreur filme
-  cette zone de l'écran (l'écran entier si elle est en plein écran). Le dialogue de KDE ne revient que si KDE ne la
-  trouve pas, et seulement la toute première fois. S'il est déjà ouvert, il n'est pas relancé et ton travail reste
-  là : sa fenêtre est filmée telle quelle, et le Monteur lui demande de noter tes gestes à partir de là. « Gestes
-  notés ✓ » le confirme en quelques secondes. Un VerdierCAM plus ancien ne sait pas répondre : une notification te
-  le dit, et pour avoir tes gestes il faut alors le fermer et repasser par ce bouton.
-- **Filmer** : une fenêtre de ton choix, ou **tout l'écran** pour en montrer plusieurs. Le choix s'ouvre à chaque
-  fois : sous Linux, le dialogue de KDE (l'écran, une zone ou une fenêtre) ; sous Windows, la boîte « Que filmer ? »,
-  les écrans en tête, celui ou celle filmé la dernière fois déjà choisi : Entrée pour le reprendre. Les gestes de
-  VerdierCAM ne sont notés que s'il a été lancé par le bouton d'à côté.
+- VerdierCAM **pas ouvert** : le Monteur le lance et filme sa fenêtre. VerdierCAM note alors chacun de tes gestes
+  (clics, réglages, boîtes ouvertes) : c'est d'eux que naissent les zooms et les étiquettes.
+- VerdierCAM **déjà ouvert** : il n'est pas relancé et ton travail reste là. Sa fenêtre est filmée telle quelle, et
+  le Monteur lui demande de noter tes gestes à partir de là. « Gestes notés ✓ » le confirme en quelques secondes. Un
+  VerdierCAM plus ancien ne sait pas répondre : une notification te le dit. Pour avoir tes gestes, il faut alors le
+  fermer et cliquer de nouveau sur Filmer.
 
-**Deux écrans** (sous Linux) : quand plusieurs écrans sont branchés, Filmer VerdierCAM les filme tous, sans
+Sa fenêtre est filmée sans rien demander : sous Linux, KDE dit au Monteur où elle est, et l'enregistreur filme cette
+zone de l'écran (l'écran entier si elle est en plein écran). Le dialogue de KDE ne revient que si KDE ne la trouve
+pas, et seulement la toute première fois.
+
+Pour filmer **autre chose** (une autre fenêtre, ou tout l'écran pour en montrer plusieurs) : Fichier › **Filmer une
+autre fenêtre ou tout l'écran…**. Le choix s'ouvre à chaque fois : sous Linux, le dialogue de KDE (l'écran, une
+zone ou une fenêtre) ; sous Windows, la boîte « Que filmer ? », les écrans en tête, celui ou celle filmé la dernière
+fois déjà choisi : Entrée pour le reprendre. Les gestes de VerdierCAM ne sont alors pas notés.
+
+**Deux écrans** (sous Linux) : quand plusieurs écrans sont branchés, Filmer les filme tous, sans
 demander. Par exemple, la 3D à côté de VerdierCAM sur le deuxième écran. À l'arrêt, le Monteur en fait une seule
 vidéo qui montre en entier **l'écran où est ta souris**. Un passage de moins de 2 secondes sur l'autre écran ne
 fait pas changer l'image. Si VerdierCAM ne note pas tes gestes, c'est l'écran où l'image bouge le plus qui est
@@ -128,7 +132,9 @@ Montage › Préparer le montage (ou le gros bouton orange) lit la prise et le j
   en silence. Il coupe donc d'office seulement ce que l'image rend sûr : un silence d'au moins 4 s où rien ne bouge à
   l'écran, ou un passage où l'image bouge seule (la machine qui tourne), qu'il accélère. Le reste est seulement
   proposé : « Couper les temps morts », dans l'inspecteur quand rien n'est choisi, les coupe tous d'un coup ;
-- les **sous-titres** de ta voix (Montage › Langue des sous-titres pour une autre langue que le français).
+- les **sous-titres** de ta voix (Montage › Langue des sous-titres pour une autre langue que le français) ;
+- avec le journal des gestes, un **chapitre** par atelier visité (Croquis, Usinage, Relief…). Les chapitres que tu as
+  écrits restent. Un chapitre de moins de 10 s se fond dans son voisin, parce que YouTube le refuserait.
 
 Tout est à relire : rien n'est figé, chaque élément se change dans la ligne de temps.
 
