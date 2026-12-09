@@ -46,6 +46,9 @@ pub struct Prise {
     /// Le début d'une coupe posée par C, en attendant le second C.
     pub coupe_commencee: Option<f64>,
     pub preparation: Option<Preparation>,
+    /// Le mouvement de l'image (10 mesures par seconde) lu à la dernière préparation ; vide avant. L'onglet Réels y
+    /// voit la pièce qui apparaît.
+    pub mouvement: Vec<f64>,
     /// Grandit à chaque changement du montage : la visionneuse sait qu'il faut repeindre.
     pub version: u64,
     /// Une vidéo intercalée en train de passer : la prise attend.
@@ -105,6 +108,7 @@ impl Prise {
             choix: None,
             coupe_commencee: None,
             preparation: None,
+            mouvement: Vec::new(),
             version: 0,
             intercalee: None,
             dessus: None,
@@ -179,7 +183,10 @@ impl Prise {
         if let Some(resultat) = fini {
             self.preparation = None;
             return Some(match resultat {
-                Ok((m, compte)) => {
+                Ok((m, compte, mouvement)) => {
+                    if !mouvement.is_empty() {
+                        self.mouvement = mouvement;
+                    }
                     self.retenir();
                     self.montage = m;
                     self.choix = None;
@@ -561,9 +568,12 @@ pub fn temps(t: f64) -> String {
 //  La préparation : ce que « Préparer le montage » du Monteur 1 fait, dans un fil
 // ---------------------------------------------------------------------------
 
+/// Ce que rend une préparation : le montage, son compte rendu, et le mouvement de l'image (vide s'il n'a pas été lu).
+type Prepare = (Montage, String, Vec<f64>);
+
 pub struct Preparation {
     pub debut: Instant,
-    resultat: Receiver<Result<(Montage, String), String>>,
+    resultat: Receiver<Result<Prepare, String>>,
 }
 
 impl Preparation {
@@ -618,19 +628,19 @@ fn transcrire(video: &Path) -> Result<Option<Vec<noyau::montage::SousTitre>>, St
     resultat
 }
 
-fn refaire_sous_titres(video: &Path, mut m: Montage) -> Result<(Montage, String), String> {
+fn refaire_sous_titres(video: &Path, mut m: Montage) -> Result<Prepare, String> {
     match transcrire(video)? {
         Some(sous_titres) => {
             m.sous_titres = sous_titres;
             noyau::analyse::caler_etiquettes_sur_la_voix(&mut m);
             let n = m.sous_titres.len();
-            Ok((m, format!("{n} sous-titre(s) : à relire.")))
+            Ok((m, format!("{n} sous-titre(s) : à relire."), Vec::new()))
         }
         None => Err(sans_whisper()),
     }
 }
 
-fn preparer(video: &Path, mut m: Montage) -> Result<(Montage, String), String> {
+fn preparer(video: &Path, mut m: Montage) -> Result<Prepare, String> {
     use noyau::{analyse, journal, temps_morts};
     // Whisper tourne à côté du reste. Il ne remplace jamais des sous-titres déjà là : ils ont pu
     // être corrigés à la main (« Refaire les sous-titres » le fait exprès).
@@ -674,10 +684,18 @@ fn preparer(video: &Path, mut m: Montage) -> Result<(Montage, String), String> {
     let silences = lancer(temps_morts::commande_silences(video))?;
     let silences = temps_morts::lire_silences(&String::from_utf8_lossy(&silences.stderr), m.duree);
     let actifs = j.as_ref().map(|j| analyse::instants_actifs(j, j.decalage(video, m.duree) + m.reglages.decalage_journal, false));
-    let nouvelles = temps_morts::temps_morts(&silences, actifs.as_deref(), Some(&mouvement));
+    let mut nouvelles = temps_morts::temps_morts(&silences, actifs.as_deref(), Some(&mouvement));
     let (coupes, acceleres) = (nouvelles.iter().filter(|c| c.vitesse <= 1.0).count(), nouvelles.iter().filter(|c| c.vitesse > 1.0).count());
     if j.is_none() && !nouvelles.is_empty() {
-        compte.push(format!("{} temps mort(s) seulement proposé(s), pas coupé(s) : « Couper les temps morts » dans l'inspecteur, rien de choisi", nouvelles.len()));
+        // Idée 6 : l'image dit en partie ce qui est sûr (rien ne bouge longtemps, ou la machine tourne seule).
+        let cochees = temps_morts::decider_sans_journal(&mut nouvelles, &mouvement);
+        let restent = nouvelles.len() - cochees;
+        if cochees > 0 {
+            compte.push(format!("sans journal, {cochees} temps mort(s) sûr(s) d'après l'image, coupé(s) ou accéléré(s) d'office"));
+        }
+        if restent > 0 {
+            compte.push(format!("{restent} temps mort(s) seulement proposé(s), pas coupé(s) : « Couper les temps morts » dans l'inspecteur"));
+        }
     }
     m.coupes.retain(|c| c.origine != "temps mort");
     m.coupes.extend(nouvelles);
@@ -694,7 +712,7 @@ fn preparer(video: &Path, mut m: Montage) -> Result<(Montage, String), String> {
             temps(m.duree)
         ),
     );
-    Ok((m, compte.join(" ; ") + "."))
+    Ok((m, compte.join(" ; ") + ".", mouvement))
 }
 
 // ---------------------------------------------------------------------------

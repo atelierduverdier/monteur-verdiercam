@@ -183,7 +183,10 @@ Sur la branche `claude/quinze-idees` du Monteur ; rien n'est poussé, rien n'est
 | B | commitée | noyau `la_demande_se_pose_se_lit_et_se_retire` ; appli `la_reponse_a_la_demande`, `la_demande_avec_un_faux_verdiercam` (un script shell fait le faux VerdierCAM) ; sabotés : la demande jamais retirée, la réponse jamais vue |
 | C | commitée | noyau `avant_rendre::tests` (chaque manque dit une fois, rien quand tout est là, rien hors YouTube) ; saboté : le carton décoché pas signalé |
 | D | commitée | noyau `la_place_de_la_fenetre_devient_une_zone` ; appli `la_fenetre_se_filme_a_sa_place` (les arguments de l'enregistreur) ; sabotés : la zone en tailles impaires, la zone pas passée à l'enregistreur. Le script de KWin n'a pas encore été essayé sur le vrai bureau : à voir au premier essai |
-| E à H | écrites le 07/12, construites et vertes ensemble le 09/12, à commiter par groupe | |
+| E | commitée | noyau `temps_morts::tests` (immobile coupé, mouvement accéléré, court ou un peu bougé laissé proposé ; avec journal rien ne change) ; saboté : un long silence coupé même quand l'image bouge |
+| F | commitée | noyau `reels::tests` (bornés aux phrases, 20 à 60 s, sans chevauchement, les mieux notés d'abord, la pièce qui apparaît, le cadre dans l'image, le montage borné sans carton), `un_reel_rendu_suit_sa_prise` ; rendu `reel_vertical_recadre` (1080 × 1920, 3 s, son, recadré du côté de l'action) ; sabotés : les chevauchements acceptés, le recadrage toujours à gauche, le réel qui ne suit plus sa prise |
+| G, H | écrites le 07/12, construites et vertes ensemble le 09/12, à commiter ensemble | |
+| Q | à écrire | |
 
 ## Ce qui n'est pas fait
 

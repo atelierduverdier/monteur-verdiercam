@@ -355,6 +355,10 @@ pub struct Reglages {
     /// Christophe : « si je veux désactiver les zooms, je fais comment ? »). Écrit seulement décoché.
     #[serde(skip_serializing_if = "est_vrai")]
     pub montrer_zooms: bool,
+    /// Un réel (`reels.rs`) : la bande verticale gardée de l'image (début, largeur, en fractions de la largeur), où
+    /// les sous-titres s'écrivent pour ne pas être rognés. Jamais écrite : elle ne vit que le temps du rendu.
+    #[serde(skip)]
+    pub bande_sous_titres: Option<(f64, f64)>,
     #[serde(flatten)]
     pub autres: Autres,
 }
@@ -383,6 +387,7 @@ impl Default for Reglages {
             fondu: FONDU_DEFAUT,
             carton_fin: true,
             montrer_zooms: true,
+            bande_sous_titres: None,
             autres: Autres::new(),
         }
     }

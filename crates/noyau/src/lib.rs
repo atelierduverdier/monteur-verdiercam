@@ -16,6 +16,7 @@ pub mod montage;
 pub mod prereglages;
 pub mod projet;
 pub mod projets;
+pub mod reels;
 pub mod selection;
 pub mod sous_titres;
 pub mod systeme;

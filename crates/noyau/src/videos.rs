@@ -42,6 +42,13 @@ pub fn nom_source(video: &Path) -> String {
             return source.to_string();
         }
     }
+    // Un réel rendu (`reels.rs`) : « <prise> réel 2 ».
+    if let Some((source, rang)) = nom.rsplit_once(" réel ")
+        && !rang.is_empty()
+        && rang.chars().all(|c| c.is_ascii_digit())
+    {
+        return source.to_string();
+    }
     nom
 }
 
@@ -103,8 +110,9 @@ pub fn lister_videos(dossier: &Path) -> Vec<PathBuf> {
 /// La vidéo et ce qui l'accompagne sur le disque : ce qui part avec elle quand on la range.
 pub fn fichiers_lies(video: &Path) -> Vec<PathBuf> {
     let mut fichiers = vec![video.to_path_buf()];
-    for suffixe in SUFFIXES_LIES {
-        let f = chemin_derive(video, suffixe);
+    let reels = (1..=crate::reels::NOMBRE_MAX).map(crate::reels::suffixe);
+    for suffixe in SUFFIXES_LIES.iter().map(|s| s.to_string()).chain(reels) {
+        let f = chemin_derive(video, &suffixe);
         if f.exists() && !fichiers.contains(&f) {
             fichiers.push(f);
         }
@@ -550,6 +558,23 @@ pub fn nom_de_prise(instant: f64) -> String {
 #[cfg(test)]
 mod tests_capture {
     use super::*;
+
+    /// Un réel rendu n'est pas une prise : il porte le nom de la sienne, et part avec elle.
+    #[test]
+    fn un_reel_rendu_suit_sa_prise() {
+        let dossier = std::env::temp_dir().join(format!("monteur-reel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let prise = dossier.join("Gnome.mp4");
+        let reel = dossier.join("Gnome réel 2.mp4");
+        std::fs::write(&prise, b"").unwrap();
+        std::fs::write(&reel, b"").unwrap();
+        assert!(est_derivee(&reel));
+        assert!(!est_derivee(&dossier.join("Un réel bien fait.mp4")), "« réel » dans un vrai nom");
+        assert_eq!(chemin_derive(&prise, &crate::reels::suffixe(2)), reel);
+        assert!(fichiers_lies(&prise).contains(&reel));
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
 
     /// Le nom donné à une prise redonne son instant, à la seconde : les gestes se calent dessus.
     #[test]

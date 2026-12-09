@@ -124,9 +124,10 @@ Le sélecteur en haut de la liste passe d'un dossier à l'autre ; « Ouvrir le d
 Montage › Préparer le montage (ou le gros bouton orange) lit la prise et le journal des gestes de VerdierCAM :
 
 - un **zoom** sur chaque endroit où tu travailles, une **étiquette** au nom de chaque réglage touché ;
-- les **temps morts** (silence et image immobile) coupés ; sans journal des gestes, ils sont seulement proposés
-  (le Monteur ne sait pas si tu agis en silence) : « Couper les temps morts », dans l'inspecteur quand rien n'est
-  choisi, les coupe tous d'un coup ;
+- les **temps morts** (silence et image immobile) coupés. Sans journal des gestes, le Monteur ne sait pas si tu agis
+  en silence. Il coupe donc d'office seulement ce que l'image rend sûr : un silence d'au moins 4 s où rien ne bouge à
+  l'écran, ou un passage où l'image bouge seule (la machine qui tourne), qu'il accélère. Le reste est seulement
+  proposé : « Couper les temps morts », dans l'inspecteur quand rien n'est choisi, les coupe tous d'un coup ;
 - les **sous-titres** de ta voix (Montage › Langue des sous-titres pour une autre langue que le français).
 
 Tout est à relire : rien n'est figé, chaque élément se change dans la ligne de temps.
@@ -195,6 +196,14 @@ peux rendre quand même. Le rendu YouTube donne la vidéo montée, puis,
 si la vignette est écrite, la **vidéo avec vignette** : 3 s de vignette en tête, et le carton « Fait avec
 VerdierCAM » 2 s à la fin (décoche-le dans l'inspecteur si tu n'en veux pas). Sans vignette écrite, le carton va à
 la fin de la vidéo montée elle-même.
+
+L'onglet **Réels**, dans la même fenêtre, propose 3 à 5 passages de 20 à 60 s qui tiennent tout seuls. Ils sont
+tirés des sous-titres : il faut donc avoir préparé le montage. Chaque passage commence et finit avec une phrase, et
+montre sa phrase d'accroche. Les meilleurs viennent d'abord : un chiffre ou une mesure dite, des gestes, un zoom, la
+pièce qui apparaît. **Voir** met la tête de lecture au début du passage. Décoche ceux que tu ne veux pas, puis
+**Rendre les réels** : chacun s'écrit à côté de la prise (`<prise> réel 1.mp4`…). Il est en 1080 × 1920, recadré du
+côté de l'action, avec de gros sous-titres en bas, sans vignette ni carton. Les coupes et les zooms du montage y
+restent.
 
 ## YouTube
 

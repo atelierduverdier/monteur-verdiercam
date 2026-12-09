@@ -192,6 +192,16 @@ struct Travail {
     voix: noyau::voix::Voix,
     pre: usize,
     etat: EtatTravail,
+    /// Un réel (idée 11) : son fichier à côté de la prise (` réel 1.mp4`) et son recadrage vertical. Il se rend seul,
+    /// sans vignette ni carton.
+    reel: Option<(String, String)>,
+}
+
+/// Les réels proposés pour une prise, recalculés quand son montage change ; les cases cochées restent.
+struct Reels {
+    video: PathBuf,
+    version: u64,
+    extraits: Vec<(noyau::reels::Extrait, bool)>,
 }
 
 struct RenduEnCours {
@@ -250,6 +260,7 @@ struct Monteur {
     file: Vec<Travail>,
     fenetre_rendre: bool,
     pre_choisi: usize,
+    reels: Option<Reels>,
     voix: voix::FenetreVoix,
     /// L'écran en train d'être filmé.
     capture: Option<capture::Capture>,
@@ -575,6 +586,7 @@ impl Monteur {
             file: Vec::new(),
             fenetre_rendre: false,
             pre_choisi: 0,
+            reels: None,
             voix: voix::FenetreVoix::new(&chemin_voix()),
             capture: None,
             capture_prevue: None,
@@ -796,6 +808,7 @@ impl Monteur {
             voix: self.voix.reglages.clone(),
             pre,
             etat: EtatTravail::Attente,
+            reel: None,
         };
         let rang = if devant { self.file.iter().position(|t| matches!(t.etat, EtatTravail::Attente)).unwrap_or(self.file.len()) } else { self.file.len() };
         self.file.insert(rang, travail);
@@ -810,12 +823,24 @@ impl Monteur {
         let Some(t) = self.file.iter_mut().find(|t| matches!(t.etat, EtatTravail::Attente)) else { return };
         t.etat = EtatTravail::EnCours;
         let (video, montage, voix, pre) = (t.video.clone(), t.montage.clone(), t.voix.clone(), noyau::prereglages::PREREGLAGES[t.pre]);
+        let reel = t.reel.clone();
         let suivi = Arc::new(rendu::Suivi::default());
         let (envoi, fin) = mpsc::channel();
         let s = suivi.clone();
         let nom = t.nom.clone();
         let fil = std::thread::spawn(move || {
-            let _ = envoi.send(rendu::monter(&video, &montage, &voix, &pre, &s).map_err(|e| e.0));
+            let fait = match reel {
+                // Le recadrage d'un réel est calculé : le préréglage n'a que des textes fixes. Quelques octets
+                // laissés à chaque réel rendu, le temps que le Monteur reste ouvert.
+                Some((suffixe, filtre)) => {
+                    let pre = noyau::prereglages::Prereglage { image: Some(Box::leak(filtre.into_boxed_str())), duree_max: None, ..pre };
+                    let sortie = noyau::chemin_derive(&video, &suffixe);
+                    rendu::rendre(&video, &montage, &voix, &pre, &sortie, &s)
+                        .map(|()| format!("Réel rendu : {}.", sortie.file_name().unwrap_or_default().to_string_lossy()))
+                }
+                None => rendu::monter(&video, &montage, &voix, &pre, &s),
+            };
+            let _ = envoi.send(fait.map_err(|e| e.0));
         });
         self.rendu = Some(RenduEnCours { nom, suivi, fin, fil, debut: std::time::Instant::now(), images: None });
     }
@@ -978,6 +1003,95 @@ impl Monteur {
         if ui.button_with_size("Rendre maintenant", [170.0, 30.0]) && pret {
             self.mettre_en_file(self.pre_choisi, true);
         }
+    }
+
+    /// LES RÉELS PROPOSÉS TOUT SEULS (07/12/2026, `docs/quinze-idees.md`, idée 11) : 3 à 5 extraits de 20 à 60 s, bornés
+    /// aux phrases, chacun avec son accroche. On coche, puis « Rendre les réels » les met en file, en 1080 × 1920.
+    fn panneau_reels(&mut self, ui: &Ui) {
+        let Some(p) = &mut self.prise else {
+            ui.text_colored(charte::c(charte::TEXT_2), "Choisir une prise à gauche.");
+            return;
+        };
+        if p.montage.sous_titres.is_empty() {
+            ui.text_wrapped("Il faut d'abord les sous-titres : « Préparer le montage » les écrit. Un réel commence et finit avec une phrase.");
+            return;
+        }
+        let a_jour = self.reels.as_ref().is_some_and(|r| r.video == p.video && r.version == p.version);
+        if !a_jour {
+            let avant = self.reels.take().filter(|r| r.video == p.video).map(|r| r.extraits).unwrap_or_default();
+            let extraits = noyau::reels::proposer(&p.montage, &p.mouvement)
+                .into_iter()
+                .map(|e| {
+                    let coche = avant.iter().find(|(a, _)| a.debut == e.debut && a.fin == e.fin).is_none_or(|(_, c)| *c);
+                    (e, coche)
+                })
+                .collect();
+            self.reels = Some(Reels { video: p.video.clone(), version: p.version, extraits });
+        }
+        let Some(reels) = &mut self.reels else { return };
+        if reels.extraits.is_empty() {
+            ui.text_wrapped("Aucun passage de 20 à 60 s qui commence et finit avec une phrase : la prise est trop courte, ou ses sous-titres n'ont pas de points.");
+            return;
+        }
+        ui.text_wrapped("Les passages qui tiennent tout seuls, les meilleurs d'abord : un chiffre ou une mesure dite, des gestes, un zoom, la pièce qui apparaît. Décoche ceux que tu ne veux pas.");
+        if p.mouvement.is_empty() {
+            ui.text_colored(charte::c(charte::TEXT_2), "Après « Préparer le montage », la pièce qui apparaît compte aussi.");
+        }
+        ui.spacing();
+        let mut aller = None;
+        ui.child_window("liste_reels").size([0.0, -40.0]).border(true).build(ui, || {
+            for (i, (e, coche)) in reels.extraits.iter_mut().enumerate() {
+                let _id = ui.push_id(i as i32);
+                ui.checkbox("##garder", coche);
+                ui.same_line();
+                let duree = noyau::reels::duree_montee_entre(&p.montage, e.debut, e.fin);
+                ui.text(format!("Réel {} · {} → {} · {:.0} s", i + 1, etat::temps(e.debut), etat::temps(e.fin), duree));
+                ui.same_line();
+                if ui.small_button("Voir") {
+                    aller = Some(e.debut);
+                }
+                if ui.is_item_hovered() {
+                    ui.tooltip_text("Met la tête de lecture au début du passage.");
+                }
+                ui.indent();
+                ui.text_colored(charte::c(charte::TEXT_2), format!("« {} »", e.accroche));
+                ui.unindent();
+                ui.spacing();
+            }
+        });
+        if let Some(a) = aller {
+            p.lecteur.aller_a(a);
+        }
+        let choisis: Vec<(usize, noyau::reels::Extrait)> =
+            reels.extraits.iter().enumerate().filter(|(_, (_, c))| *c).map(|(i, (e, _))| (i + 1, e.clone())).collect();
+        let libelle = format!("Rendre les {} réels##rendre_reels", choisis.len());
+        if ui.button_with_size(if choisis.len() == 1 { "Rendre le réel##rendre_reels" } else { &libelle }, [220.0, 30.0]) && !choisis.is_empty() {
+            self.mettre_reels_en_file(&choisis);
+        }
+        if ui.is_item_hovered() {
+            ui.tooltip_text("En file, comme les autres rendus : 1080 × 1920, gros sous-titres, sans vignette ni carton. Chacun s'écrit à côté de la prise.");
+        }
+    }
+
+    fn mettre_reels_en_file(&mut self, choisis: &[(usize, noyau::reels::Extrait)]) {
+        self.enregistrer();
+        let Some(p) = &self.prise else { return };
+        let court = noyau::prereglages::PREREGLAGES.iter().position(|r| r.suffixe == noyau::SUFFIXE_COURT).unwrap_or(0);
+        let nom = miniatures::nom_lisible(&p.video.file_stem().unwrap_or_default().to_string_lossy());
+        for (rang, e) in choisis {
+            let filtre = noyau::reels::cadre_vertical(e.centre, p.montage.largeur, p.montage.hauteur).0;
+            self.file.push(Travail {
+                nom: format!("{nom} · réel {rang}"),
+                video: p.video.clone(),
+                montage: noyau::reels::montage_du_reel(&p.montage, e),
+                voix: self.voix.reglages.clone(),
+                pre: court,
+                etat: EtatTravail::Attente,
+                reel: Some((noyau::reels::suffixe(*rang), filtre)),
+            });
+        }
+        self.lancer_suivant();
+        self.message = format!("{} réel(s) en file : tu peux continuer à monter pendant ce temps.", choisis.len());
     }
 
     /// Lance l'envoi de la prise ouverte, en privé.
@@ -2404,7 +2518,8 @@ impl Monteur {
                 }
                 // LES TEMPS MORTS PROPOSÉS (06/12/2026). Sans journal des gestes, le Monteur ne sait pas si l'on agit en
                 // silence : les temps morts sont seulement proposés, décochés. Il fallait les cocher un par un (296 pour
-                // les 30 min du gnome, Christophe : « j'ai pas les coupures »).
+                // les 30 min du gnome, Christophe : « j'ai pas les coupures »). Depuis l'idée 6 (07/12/2026), le sûr est
+                // déjà coché à la préparation : il ne reste ici que le douteux.
                 let proposes = p.montage.coupes.iter().filter(|c| c.origine == "temps mort" && !c.active).count();
                 if proposes > 0 {
                     ui.separator();
@@ -2956,7 +3071,16 @@ impl Application for Monteur {
         self.boite_fenetre(ui);
         if self.fenetre_rendre {
             let mut ouverte = true;
-            ui.window("Rendre le montage###rendre").opened(&mut ouverte).size([940.0, 640.0], Condition::FirstUseEver).build(|| self.panneau_rendre(ui));
+            ui.window("Rendre le montage###rendre").opened(&mut ouverte).size([940.0, 640.0], Condition::FirstUseEver).build(|| {
+                if let Some(_onglets) = ui.tab_bar("onglets_rendre") {
+                    if let Some(_rendu) = ui.tab_item("Rendu") {
+                        self.panneau_rendre(ui);
+                    }
+                    if let Some(_reels) = ui.tab_item("Réels") {
+                        self.panneau_reels(ui);
+                    }
+                }
+            });
             self.fenetre_rendre = ouverte;
         }
         let (video, t) = self.prise.as_ref().map_or((None, 0.0), |p| (Some(p.video.clone()), p.lecteur.position()));

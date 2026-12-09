@@ -396,6 +396,11 @@ impl<'a> Compositeur<'a> {
     fn mise_en_page(&self, t: f64, cible: R) -> Option<(R, Vec<(String, f32)>, f64, f32)> {
         let e = cible.h / 1080.0;
         let r = &self.montage.reglages;
+        // Un réel : seulement la bande que le recadrage vertical garde.
+        let cible = match r.bande_sous_titres {
+            Some((x, l)) => R::new(cible.x + x * cible.l, cible.y, l * cible.l, cible.h),
+            None => cible,
+        };
         let s = self.montage.sous_titres.iter().find(|s| s.debut <= t && t <= s.fin && !s.texte.trim().is_empty())?;
         let px = taille(r.taille_sous_titres * 1080.0 * e);
         let police = &self.polices.grasse;

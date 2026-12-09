@@ -991,6 +991,38 @@ mod tests_volume {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// Un réel (idée 11) : l'extrait seul, en 1080 × 1920, avec son, recadré du côté de l'action (bleu à droite).
+    #[test]
+    fn reel_vertical_recadre() {
+        let d = std::env::temp_dir().join(format!("reel-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (v, s) = (d.join("prise.mp4"), d.join("prise réel 1.mp4"));
+        let fait = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=6", "-f", "lavfi", "-i", "color=blue:s=160x180:r=30:d=6"])
+            .args(["-f", "lavfi", "-i", "sine=f=440:r=48000:d=6"])
+            .args(["-filter_complex", "[0:v][1:v]overlay=x=160[v]", "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+            .arg(&v)
+            .status()
+            .unwrap();
+        assert!(fait.success());
+        let m = Montage { duree: 6.0, largeur: 320, hauteur: 180, ..Montage::default() };
+        let e = noyau::reels::Extrait { debut: 2.0, fin: 5.0, note: 1.0, accroche: String::new(), centre: 1.0 };
+        let reel = noyau::reels::montage_du_reel(&m, &e);
+        let filtre = noyau::reels::cadre_vertical(e.centre, m.largeur, m.hauteur).0;
+        let court = noyau::prereglages::PREREGLAGES.iter().find(|p| p.suffixe == noyau::SUFFIXE_COURT).unwrap();
+        let pre = noyau::prereglages::Prereglage { image: Some(Box::leak(filtre.into_boxed_str())), duree_max: None, ..*court };
+        rendre(&v, &reel, &Voix::aucune(), &pre, &s, &Suivi::default()).unwrap();
+        let infos = sonder(&s).unwrap();
+        assert_eq!((infos.largeur, infos.hauteur), (1080, 1920));
+        assert!((infos.duree - 3.0).abs() < 0.1, "durée {}", infos.duree);
+        assert!(infos.son);
+        let o = Command::new("ffmpeg").args(["-v", "error", "-ss", "1.5", "-i"]).arg(&s).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap();
+        let milieu = (960 * 1080 + 540) * 3;
+        let (r, b) = (o.stdout[milieu] as i32, o.stdout[milieu + 2] as i32);
+        assert!(r < 40 && b > 200, "le côté de l'action : {r} {b}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Un son trop faible, un bout seulement : l'écoute sort au niveau visé, sans dépasser la crête.
     #[test]
     fn avant_apres_au_niveau() {
