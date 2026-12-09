@@ -37,12 +37,19 @@ pub struct Fiche {
     /// Le fichier projet choisi par « Enregistrer le projet » (dossier et nom) ; vide : pas encore choisi.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub projet: String,
+    /// Le panneau Texte a été ouvert pour cette prise : ses sous-titres ont été relus (avant_rendre, idée 4).
+    #[serde(skip_serializing_if = "est_faux")]
+    pub texte_relu: bool,
     #[serde(flatten)]
     pub autres: Map<String, Value>,
 }
 
 fn est_nul(v: &f64) -> bool {
     *v == 0.0
+}
+
+fn est_faux(b: &bool) -> bool {
+    !*b
 }
 
 impl Fiche {
@@ -77,6 +84,9 @@ impl Fiche {
         }
         if let Some(Value::Bool(b)) = d.remove("ignoree") {
             f.ignoree = b;
+        }
+        if let Some(Value::Bool(b)) = d.remove("texte_relu") {
+            f.texte_relu = b;
         }
         if let Some(Value::Number(n)) = d.remove("vignette_ns") {
             f.vignette_ns = n.as_i64().or_else(|| n.as_f64().map(|x| x as i64)).unwrap_or(0);

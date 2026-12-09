@@ -22,6 +22,8 @@ mod midi;
 mod miniatures;
 mod notification;
 mod outils;
+#[cfg(target_os = "linux")]
+mod place_kwin;
 mod presse_papiers;
 mod raccourci;
 mod scenario;
@@ -838,7 +840,51 @@ impl Monteur {
         });
         ui.same_line();
         let pre = PREREGLAGES[self.pre_choisi];
+        // AVANT DE RENDRE (07/12/2026, idée 4) : ce qui manque à la vidéo pour YouTube, en rouge, avant de lancer.
+        let manques = self.prise.as_ref().map_or_else(Vec::new, |p| {
+            let fiche = self.fiches.fiches.get(&noyau::videos::cle(&p.video));
+            let etat = noyau::avant_rendre::EtatPrise {
+                vignette_ecrite: noyau::chemin_derive(&p.video, noyau::SUFFIXE_PNG).exists(),
+                titre: fiche.map(|f| f.titre.clone()).unwrap_or_default(),
+                carton: p.montage.reglages.carton_fin,
+                sous_titres: p.montage.sous_titres.len(),
+                texte_relu: fiche.is_some_and(|f| f.texte_relu),
+            };
+            noyau::avant_rendre::manques(&etat, pre.youtube)
+        });
         ui.child_window("details").size([0.0, haut]).border(true).build(ui, || {
+            if !manques.is_empty() {
+                ui.text("Avant de rendre");
+                for m in &manques {
+                    use noyau::avant_rendre::Manque;
+                    ui.text_colored(charte::c(charte::ERREUR), m.texte());
+                    ui.same_line();
+                    let _id = ui.push_id(m.texte());
+                    let (bouton, aide) = match m {
+                        Manque::Vignette | Manque::Titre => ("Écrire la vignette", "Ouvre l'onglet Vignette."),
+                        Manque::Carton => ("Le remettre", "Coche le carton de fin, comme dans les réglages du montage."),
+                        Manque::TexteNonRelu => ("Relire", "Ouvre le panneau Texte : un clic va à la phrase."),
+                    };
+                    if ui.small_button(bouton) {
+                        match m {
+                            Manque::Vignette | Manque::Titre => self.montrer_vignette = true,
+                            Manque::TexteNonRelu => self.montrer_texte = true,
+                            Manque::Carton => {
+                                if let Some(p) = &mut self.prise {
+                                    p.retenir();
+                                    p.montage.reglages.carton_fin = true;
+                                    p.modifie();
+                                }
+                            }
+                        }
+                    }
+                    if ui.is_item_hovered() {
+                        ui.tooltip_text(aide);
+                    }
+                }
+                ui.text_colored(charte::c(charte::TEXT_2), "Tu peux rendre quand même.");
+                ui.spacing();
+            }
             let ligne = |nom: &str, valeur: String| {
                 ui.text_colored(charte::c(charte::TEXT_2), nom);
                 ui.same_line_with_pos(130.0);
@@ -1102,6 +1148,24 @@ impl Monteur {
             }
             return;
         }
+        // UN SEUL ÉCRAN, SANS LA BOÎTE (07/12/2026, idée 2) : KWin dit où est la fenêtre de VerdierCAM, et l'enregistreur
+        // filme cette zone (l'écran entier si elle est en plein écran). Sans réponse de KWin, le portail, comme avant.
+        if self.capture.is_none()
+            && let Some(place) = place_kwin::place_de_verdiercam()
+        {
+            let dossier = self.dossier.chemin.clone();
+            match capture::Capture::lancer_place(&dossier, &place, true) {
+                Ok(c) => {
+                    self.capture = Some(c);
+                    self.capture_simple = false;
+                    self.raccourci.get_or_insert_with(raccourci::lancer);
+                    self.lancer_webcam(&dossier);
+                    self.message = "On filme la fenêtre de VerdierCAM.".into();
+                    return;
+                }
+                Err(e) => eprintln!("zone de VerdierCAM non filmée ({e}) : le portail prend le relais"),
+            }
+        }
         self.lancer_capture_portail(false, Some(&chemin_jeton_verdiercam()));
         if self.capture.is_some() {
             self.message = "On filme VerdierCAM. La toute première fois, choisis sa fenêtre : elle sera reprise ensuite.".into();
@@ -1129,6 +1193,12 @@ impl Monteur {
         if p.montage.sous_titres.is_empty() {
             ui.text_wrapped("Pas encore de texte : Préparer le montage écoute la voix et l'écrit ici.");
             return;
+        }
+        // Le panneau est devant, avec du texte : ses sous-titres sont relus (la liste « Avant de rendre », idée 4).
+        let fiche = self.fiches.fiches.entry(noyau::videos::cle(&p.video)).or_default();
+        if !fiche.texte_relu {
+            fiche.texte_relu = true;
+            self.fiches_sales = true;
         }
         ui.set_next_item_width(-1.0);
         ui.input_text("##cherche", &mut self.cherche).hint("Chercher dans le texte…").build();

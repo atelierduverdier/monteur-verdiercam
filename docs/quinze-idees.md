@@ -181,7 +181,9 @@ Sur la branche `claude/quinze-idees` du Monteur ; rien n'est poussé, rien n'est
 |---|---|---|
 | A | commitée dans VerdierCAM, branche `claude/journal-sur-demande-2` (353fc1332), à fusionner par l'orchestrateur | `journal_video_sur_demande` ; saboté : la demande retirée ne ferme plus le journal |
 | B | commitée | noyau `la_demande_se_pose_se_lit_et_se_retire` ; appli `la_reponse_a_la_demande`, `la_demande_avec_un_faux_verdiercam` (un script shell fait le faux VerdierCAM) ; sabotés : la demande jamais retirée, la réponse jamais vue |
-| C à H | écrites le 07/12, construites et vertes ensemble le 09/12, à commiter par groupe | |
+| C | commitée | noyau `avant_rendre::tests` (chaque manque dit une fois, rien quand tout est là, rien hors YouTube) ; saboté : le carton décoché pas signalé |
+| D | commitée | noyau `la_place_de_la_fenetre_devient_une_zone` ; appli `la_fenetre_se_filme_a_sa_place` (les arguments de l'enregistreur) ; sabotés : la zone en tailles impaires, la zone pas passée à l'enregistreur. Le script de KWin n'a pas encore été essayé sur le vrai bureau : à voir au premier essai |
+| E à H | écrites le 07/12, construites et vertes ensemble le 09/12, à commiter par groupe | |
 
 ## Ce qui n'est pas fait
 

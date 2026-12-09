@@ -359,9 +359,69 @@ pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, d
     resultat.map(|()| plan)
 }
 
+/// LA PLACE DE LA FENÊTRE DE VERDIERCAM (07/12/2026, `docs/quinze-idees.md`, idée 2 : « plus jamais la boîte de KDE »).
+/// KWin la donne (un petit script, `appli/src/place_kwin.rs`) en une ligne : `x y largeur hauteur plein écran échelle`,
+/// en points du bureau ; l'enregistreur filme alors cette zone de l'écran, sans portail.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaceFenetre {
+    pub x: f64,
+    pub y: f64,
+    pub largeur: f64,
+    pub hauteur: f64,
+    /// En plein écran, on filme l'écran entier.
+    pub plein: bool,
+    /// Le nom de l'écran (`DP-1`), tel que l'enregistreur le connaît.
+    pub ecran: String,
+    /// Pixels par point de cet écran.
+    pub echelle: f64,
+}
+
+/// Lit la ligne du script de KWin ; `None` si elle est illisible ou la fenêtre vide.
+pub fn lire_place(texte: &str) -> Option<PlaceFenetre> {
+    let m: Vec<&str> = texte.split_whitespace().collect();
+    let [x, y, l, h, plein, ecran, echelle] = m.as_slice() else { return None };
+    let n = |t: &str| t.parse::<f64>().ok().filter(|v| v.is_finite());
+    let place = PlaceFenetre {
+        x: n(x)?,
+        y: n(y)?,
+        largeur: n(l)?,
+        hauteur: n(h)?,
+        plein: *plein == "1",
+        ecran: (*ecran).to_string(),
+        echelle: n(echelle).filter(|e| *e > 0.0).unwrap_or(1.0),
+    };
+    (place.largeur >= 16.0 && place.hauteur >= 16.0).then_some(place)
+}
+
+/// Ce que l'enregistreur filme : `("region", Some("LxH+X+Y"))` pour la fenêtre, en pixels réels et en tailles paires
+/// (le codeur les veut ainsi) ; `(écran, None)` en plein écran.
+pub fn cible_enregistreur(p: &PlaceFenetre) -> (String, Option<String>) {
+    if p.plein {
+        return (p.ecran.clone(), None);
+    }
+    let px = |v: f64| (v * p.echelle).round() as i64;
+    let paire = |v: f64| (px(v) / 2 * 2).max(2);
+    ("region".into(), Some(format!("{}x{}+{}+{}", paire(p.largeur), paire(p.hauteur), px(p.x), px(p.y))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_place_de_la_fenetre_devient_une_zone() {
+        let p = lire_place("10 40 1910 1130 0 DP-1 1").unwrap();
+        assert_eq!(cible_enregistreur(&p), ("region".into(), Some("1910x1130+10+40".into())));
+        // Une taille impaire devient paire ; à 150 %, les points deviennent des pixels.
+        let p = lire_place("0 0 1001 667 0 DP-2 1.5").unwrap();
+        assert_eq!(cible_enregistreur(&p), ("region".into(), Some("1502x1000+0+0".into())));
+        // Plein écran : l'écran entier, par son nom.
+        assert_eq!(cible_enregistreur(&lire_place("0 0 1920 1200 1 DP-1 1").unwrap()), ("DP-1".into(), None));
+        // Illisible, ou une fenêtre vide : rien.
+        assert_eq!(lire_place(""), None);
+        assert_eq!(lire_place("0 0 0 0 0 DP-1 1"), None);
+        assert_eq!(lire_place("a b c d 0 DP-1 1"), None);
+    }
 
     fn m(debut: f64, fin: f64, ecran: usize) -> Morceau {
         Morceau { debut, fin, ecran }

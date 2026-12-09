@@ -35,6 +35,8 @@ alsa = "0.11"
 ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "global_shortcuts"] }
 tokio = { version = "1.54.1", features = ["rt", "time"] }
 futures-util = "0.3.34"
+# Le script de KWin rappelle le Monteur pour lui dire où est la fenêtre de VerdierCAM (place_kwin.rs).
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 
 # Windows seulement : filmer une fenêtre (Windows.Graphics.Capture), sa zone cliente, le raccourci global.
 [target.'cfg(windows)'.dependencies]

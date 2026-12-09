@@ -147,6 +147,7 @@ dependencies = [
  "wgpu",
  "windows",
  "windows-capture",
+ "zbus",
 ]
 
 [[package]]

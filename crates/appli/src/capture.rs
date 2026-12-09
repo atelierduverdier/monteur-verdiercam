@@ -88,6 +88,16 @@ fn commande_enregistreur(w: &str, son: bool) -> Command {
     commande
 }
 
+/// L'enregistreur pour la fenêtre de VerdierCAM à sa place (idée 2) : sa zone, ou l'écran entier en plein écran.
+fn commande_place(place: &noyau::ecrans::PlaceFenetre) -> Command {
+    let (cible, zone) = noyau::ecrans::cible_enregistreur(place);
+    let mut commande = commande_enregistreur(&cible, true);
+    if let Some(z) = zone {
+        commande.args(["-region", &z]);
+    }
+    commande
+}
+
 pub enum Fin {
     /// La prise, et l'heure murale de son instant 0 (la webcam s'y cale).
     Prise(PathBuf, f64),
@@ -159,6 +169,13 @@ impl Capture {
             capture.autres.push(Autre { enfant, partiel, nom: nom.clone() });
         }
         Ok(capture)
+    }
+
+    /// UN SEUL ÉCRAN, SANS LA BOÎTE (07/12/2026, `docs/quinze-idees.md`, idée 2) : la fenêtre de VerdierCAM filmée à sa
+    /// place, donnée par KWin (`place_kwin.rs`) ; l'écran entier si elle est en plein écran. Une seule vidéo, comme le
+    /// portail en donnait une : rien à coller à l'arrêt.
+    pub fn lancer_place(dossier: &Path, place: &noyau::ecrans::PlaceFenetre, avec_decompte: bool) -> Result<Self, String> {
+        Self::demarrer(dossier, commande_place(place), avec_decompte)
     }
 
     fn demarrer(dossier: &Path, mut commande: Command, avec_decompte: bool) -> Result<Self, String> {
@@ -492,6 +509,25 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dossier);
         assert!(fin.is_some(), "l'enregistreur sourd tourne encore 15 s après « Arrêter »");
+    }
+
+    /// UN SEUL ÉCRAN, SANS LA BOÎTE (idée 2) : la fenêtre filmée par sa zone, l'écran entier en plein écran.
+    #[test]
+    fn la_fenetre_se_filme_a_sa_place() {
+        let args = |texte: &str| -> Vec<String> {
+            let p = noyau::ecrans::lire_place(texte).unwrap();
+            commande_place(&p).get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+        let zone = args("10 40 1910 1130 0 DP-1 1");
+        let i = zone.iter().position(|a| a == "-w").unwrap();
+        assert_eq!(zone[i + 1], "region");
+        let j = zone.iter().position(|a| a == "-region").unwrap();
+        assert_eq!(zone[j + 1], "1910x1130+10+40");
+        assert!(zone.iter().any(|a| a == "default_input"), "la voix avec");
+        let plein = args("0 0 1920 1200 1 DP-1 1");
+        let i = plein.iter().position(|a| a == "-w").unwrap();
+        assert_eq!(plein[i + 1], "DP-1");
+        assert!(!plein.iter().any(|a| a == "-region"));
     }
 
     /// DEUX ÉCRANS (07/12/2026) : un faux enregistreur par écran, qui note sa première image puis, à SIGINT, écrit une
