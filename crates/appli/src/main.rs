@@ -284,6 +284,8 @@ struct Monteur {
     verdiercam_pid: Option<u32>,
     /// La prise tout juste filmée : Préparer se lance dès qu'elle est ouverte.
     a_preparer: Option<PathBuf>,
+    /// La demande de journal posée à un VerdierCAM déjà ouvert, pendant la prise (idée 1).
+    demande_journal: Option<DemandeJournal>,
     /// Le panneau Texte : ce qu'on y cherche, et la phrase que la lecture y a amenée.
     cherche: String,
     phrase_suivie: Option<usize>,
@@ -347,7 +349,60 @@ fn gestes_notes(note: bool) -> &'static str {
     if note {
         "Ses gestes sont notés."
     } else {
-        "Ouvert sans le Monteur, il ne note pas ses gestes : pour les zooms et les étiquettes, ferme-le puis Filmer VerdierCAM."
+        "Il ne note pas ses gestes en cours de route (une version plus ancienne) : pour les zooms et les étiquettes, ferme-le puis Filmer."
+    }
+}
+
+/// LA DEMANDE DE JOURNAL (07/12/2026, `docs/quinze-idees.md`, idée 1) : posée à un VerdierCAM déjà ouvert qui ne note
+/// pas ses gestes. `depuis` : un journal écrit après cet instant est sa réponse ; `posee` : on l'attend 3 s.
+struct DemandeJournal {
+    gestes: PathBuf,
+    depuis: std::time::SystemTime,
+    posee: std::time::Instant,
+    repondue: bool,
+}
+
+impl DemandeJournal {
+    /// Pose la demande : VerdierCAM écrira ses gestes dans `gestes`.
+    fn poser(gestes: &Path) -> std::io::Result<Self> {
+        noyau::systeme::poser_demande_journal(gestes)?;
+        // Une seconde de marge : l'horloge des fichiers n'est pas toujours aussi fine que la nôtre.
+        let depuis = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        Ok(Self { gestes: gestes.to_path_buf(), depuis, posee: std::time::Instant::now(), repondue: false })
+    }
+
+    /// Une fois : `Some(vrai)` quand VerdierCAM a répondu, `Some(faux)` quand il est resté muet 3 s (la demande est alors
+    /// retirée : une version qui ne la connaît pas). `None` : rien de neuf.
+    fn suivre(&mut self) -> Option<bool> {
+        if self.repondue {
+            return None;
+        }
+        let reponse = reponse_demande(noyau::systeme::journal_apparu(&self.gestes, self.depuis), self.posee.elapsed())?;
+        self.repondue = true;
+        if !reponse {
+            noyau::systeme::retirer_demande_journal();
+        }
+        Some(reponse)
+    }
+
+    /// La prise finie : la demande retirée, VerdierCAM ferme son journal.
+    fn finir(self) {
+        noyau::systeme::retirer_demande_journal();
+    }
+}
+
+/// Le temps laissé à VerdierCAM pour répondre à la demande : il la lit une fois par seconde.
+const ATTENTE_DEMANDE_JOURNAL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Ce que dit le Monteur d'une demande de journal : `None` tant qu'on attend encore, `Some(vrai)` si VerdierCAM a
+/// répondu, `Some(faux)` s'il est resté muet (une version qui ne connaît pas la demande).
+fn reponse_demande(apparu: bool, ecoule: std::time::Duration) -> Option<bool> {
+    if apparu {
+        Some(true)
+    } else if ecoule >= ATTENTE_DEMANDE_JOURNAL {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -358,7 +413,7 @@ fn prevenir_gestes(note: bool) {
     if !note {
         notification::montrer(
             "Gestes de VerdierCAM non notés",
-            "Il était déjà ouvert sans le Monteur : pas de zooms, d'étiquettes ni de temps morts coupés. Pour les avoir, arrête, ferme VerdierCAM, puis Filmer VerdierCAM.",
+            "Il était déjà ouvert, et sa version ne note pas ses gestes en cours de route : pas de zooms, d'étiquettes ni de temps morts coupés. Pour les avoir, arrête, ferme VerdierCAM, puis Filmer.",
         );
     }
 }
@@ -462,6 +517,10 @@ fn chemin_fiches() -> PathBuf {
 
 impl Monteur {
     fn new() -> Self {
+        // Une demande de journal oubliée par un Monteur qui s'est mal fermé : VerdierCAM noterait ses gestes sans fin.
+        if std::env::var_os("MONTEUR2_SCENARIO").is_none() {
+            noyau::systeme::retirer_demande_journal();
+        }
         // Un fichier de fiches illisible est mis de côté, jamais écrasé (comme le Monteur 1).
         let fiches = Fiches::lire(&chemin_fiches()).unwrap_or_else(|e| {
             let cote = chemin_fiches().with_extension(format!("json.abime-{}", std::process::id()));
@@ -537,6 +596,7 @@ impl Monteur {
             selection: Default::default(),
             ouvrir_corbeille: false,
             a_preparer: None,
+            demande_journal: None,
             cherche: String::new(),
             phrase_suivie: None,
             youtube: youtube::Youtube::new(),
@@ -1009,8 +1069,7 @@ impl Monteur {
         let Some(note) = noyau::systeme::verdiercam_ouvert(gestes) else { return false };
         self.filmer_fenetre_verdiercam();
         if self.capture.is_some() {
-            self.message = format!("VerdierCAM est déjà ouvert : on filme sa fenêtre. {}", gestes_notes(note));
-            prevenir_gestes(note);
+            self.message = format!("VerdierCAM est déjà ouvert : on filme sa fenêtre. {}", self.demander_journal(note, gestes));
         }
         true
     }
@@ -1051,13 +1110,12 @@ impl Monteur {
 
     /// Sous Windows, sa fenêtre est filmée sans rien demander, comme quand le Monteur le lance.
     #[cfg(windows)]
-    fn filmer_verdiercam_ouvert(&mut self, _gestes: &Path) -> bool {
+    fn filmer_verdiercam_ouvert(&mut self, gestes: &Path) -> bool {
         let Some(f) = capture::fenetre_du_programme(&nom_verdiercam()) else { return false };
         let note = self.verdiercam_pid.is_some_and(|p| capture::processus(f.hwnd) == Some(p));
         self.commencer_capture(&f, false);
         if self.capture.is_some() {
-            self.message = format!("On filme VerdierCAM, déjà ouvert. {}", gestes_notes(note));
-            prevenir_gestes(note);
+            self.message = format!("On filme VerdierCAM, déjà ouvert. {}", self.demander_journal(note, gestes));
         }
         true
     }
@@ -1153,6 +1211,42 @@ impl Monteur {
         }
     }
 
+    /// UN VERDIERCAM DÉJÀ OUVERT QUI NE NOTE PAS SES GESTES (07/12/2026, idée 1) : on lui demande de les noter
+    /// (noyau::systeme::poser_demande_journal) ; suivre_capture attend sa réponse. Rend la fin du message.
+    fn demander_journal(&mut self, note: bool, gestes: &Path) -> &'static str {
+        if note {
+            return gestes_notes(true);
+        }
+        match DemandeJournal::poser(gestes) {
+            Ok(d) => {
+                self.demande_journal = Some(d);
+                "On lui demande de noter ses gestes…"
+            }
+            Err(e) => {
+                eprintln!("demande de journal : {e}");
+                prevenir_gestes(false);
+                gestes_notes(false)
+            }
+        }
+    }
+
+    /// La réponse de VerdierCAM à la demande de journal, pendant la prise.
+    fn suivre_demande_journal(&mut self) {
+        match self.demande_journal.as_mut().and_then(DemandeJournal::suivre) {
+            None => {}
+            Some(true) => {
+                self.message = "VerdierCAM est déjà ouvert : on filme sa fenêtre. Gestes notés ✓".into();
+                notification::montrer("Gestes de VerdierCAM notés ✓", "Zooms et étiquettes suivront tes gestes.");
+            }
+            Some(false) => {
+                // Un VerdierCAM qui ne connaît pas la demande (déjà retirée) : on prévient comme avant.
+                self.demande_journal = None;
+                self.message = format!("VerdierCAM est déjà ouvert : on filme sa fenêtre. {}", gestes_notes(false));
+                prevenir_gestes(false);
+            }
+        }
+    }
+
     fn suivre_capture(&mut self) {
         while let Some(e) = self.raccourci.as_ref().and_then(|r| r.try_recv().ok()) {
             match e {
@@ -1179,7 +1273,14 @@ impl Monteur {
         {
             self.message = MESSAGE_BOITE_KDE.into();
         }
+        if self.capture.is_some() {
+            self.suivre_demande_journal();
+        }
         let Some(fin) = self.capture.as_mut().and_then(capture::Capture::suivre) else { return };
+        // La prise finie : VerdierCAM ferme le journal qu'on lui avait demandé.
+        if let Some(d) = self.demande_journal.take() {
+            d.finir();
+        }
         let duree = self.capture.take().and_then(|c| c.duree).unwrap_or(0.0);
         let webcam = self.webcam.take().map(webcam::Webcam::finir);
         notification::retirer();
@@ -2938,5 +3039,83 @@ fn main() {
             let _ = writeln!(f, "\n=== {texte}");
         }
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// LA DEMANDE DE JOURNAL (idée 1) : la réponse se dit dès qu'un journal paraît ; muet au bout de 3 s, l'avertissement
+    /// d'avant revient.
+    #[test]
+    fn la_reponse_a_la_demande() {
+        assert_eq!(reponse_demande(false, Duration::from_millis(500)), None);
+        assert_eq!(reponse_demande(true, Duration::from_millis(500)), Some(true));
+        assert_eq!(reponse_demande(true, Duration::from_secs(10)), Some(true));
+        assert_eq!(reponse_demande(false, ATTENTE_DEMANDE_JOURNAL), Some(false));
+    }
+
+    /// LA DEMANDE DE JOURNAL, AVEC UN FAUX VERDIERCAM (idée 1, étape B) : un script qui lit la demande comme le vrai
+    /// (la première ligne, plusieurs fois par seconde), ouvre un journal dans le dossier demandé, et le ferme par « fin »
+    /// quand la demande disparaît. Le Monteur dit « gestes notés » ; à l'arrêt, la demande est retirée et le journal
+    /// fermé. Sans VerdierCAM qui réponde, l'avertissement d'avant au bout de 3 s, et la demande retirée.
+    #[cfg(unix)]
+    #[test]
+    fn la_demande_avec_un_faux_verdiercam() {
+        let d = std::env::temp_dir().join(format!("monteur-faux-vcam-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let demande = d.join("demande");
+        // SAFETY : ce seul contrôle de l'appli touche VCAM_DEMANDE_JOURNAL.
+        unsafe { std::env::set_var("VCAM_DEMANDE_JOURNAL", &demande) };
+        let script = d.join("faux-verdiercam.sh");
+        std::fs::write(
+            &script,
+            r#"demande="$1"; journal=""
+for i in $(seq 200); do
+  if [ -z "$journal" ] && [ -s "$demande" ]; then
+    dossier=$(head -n 1 "$demande"); journal="$dossier/gestes 2026-12-07 10-00-00.jsonl"
+    printf '{"type":"entete","format":1}\n' > "$journal"
+  elif [ -n "$journal" ] && [ ! -e "$demande" ]; then
+    printf '{"type":"fin"}\n' >> "$journal"; exit 0
+  fi
+  sleep 0.05
+done
+exit 1
+"#,
+        )
+        .unwrap();
+        let mut faux = std::process::Command::new("sh").arg(&script).arg(&demande).spawn().unwrap();
+        let gestes = d.join("gestes");
+        let mut dj = DemandeJournal::poser(&gestes).unwrap();
+        let mut reponse = None;
+        let attente = std::time::Instant::now();
+        while reponse.is_none() && attente.elapsed() < Duration::from_secs(5) {
+            reponse = dj.suivre();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(reponse, Some(true), "gestes notés ✓");
+        assert!(attente.elapsed() < ATTENTE_DEMANDE_JOURNAL, "répondu avant les 3 s");
+        assert_eq!(dj.suivre(), None, "dit une seule fois");
+        assert!(demande.exists(), "la demande reste pendant la prise");
+        dj.finir();
+        assert!(!demande.exists(), "la demande retirée à l'arrêt");
+        assert!(faux.wait().unwrap().success(), "le faux VerdierCAM n'a pas vu la demande retirée");
+        let journal = std::fs::read_to_string(gestes.join("gestes 2026-12-07 10-00-00.jsonl")).unwrap();
+        assert!(journal.ends_with("{\"type\":\"fin\"}\n"), "{journal}");
+
+        // Personne ne répond : l'avertissement d'avant au bout de 3 s, la demande retirée.
+        let mut dj = DemandeJournal::poser(&d.join("gestes muets")).unwrap();
+        let mut reponse = None;
+        while reponse.is_none() {
+            reponse = dj.suivre();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(reponse, Some(false));
+        assert!(!demande.exists(), "une demande sans réponse ne reste pas");
+        unsafe { std::env::remove_var("VCAM_DEMANDE_JOURNAL") };
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

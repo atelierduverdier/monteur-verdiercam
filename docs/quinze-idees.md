@@ -1,4 +1,4 @@
-# Quinze idées pour un Monteur plus simple, plus efficace, plus riche (chantier, 07/12/2026)
+# Quinze idées (et une seizième) pour un Monteur plus simple, plus efficace, plus riche (chantier, 07/12/2026)
 
 Christophe, 07/12/2026, depuis son téléphone : « comment pourrait-on encore améliorer ce monteur pour qu'il soit encore plus
 sympathique, efficace, avec plus d'options, plus simple d'utilisation ? Qu'est-ce que tu pourrais proposer ? » Puis, sur
@@ -120,9 +120,32 @@ Les idées partent de ses vraies prises :
     - Choix : seulement un fichier à lui (rien n'est fourni). Elle est baissée de 18 dB sous la voix, avec 1 s de fondu,
       et coupée pendant le carton.
 
+16. **Le navigateur se voit aussi** (moyen ; Linux d'abord). Ajoutée le 07/12/2026. Christophe : « J'enregistre mon
+    écran de VerdierCAM, mais parfois je dois passer sous le navigateur afin de montrer comment je fais pour utiliser
+    l'IA pour changer une photo en niveau de gris. Mais du coup, ça se voit pas. »
+    - Aujourd'hui, avec un seul écran, Filmer VerdierCAM filme la fenêtre seule (le portail), et le navigateur
+      n'apparaît pas. Avec l'étape D, c'est la zone de la fenêtre qui est filmée : le navigateur se voit seulement là
+      où il la recouvre. Avec deux écrans, chaque écran est filmé en entier, mais la vidéo ne bascule que sur les
+      lignes `ecran` du journal, que VerdierCAM écrit quand la souris passe d'une de SES fenêtres à l'autre. Un
+      navigateur ouvert sur l'autre écran reste donc invisible. Les zooms supposent aussi la fenêtre en haut à gauche
+      de son écran.
+    - Ce qu'on voit : rien de neuf. Filmer filme l'écran entier où est VerdierCAM, et le passage au navigateur est
+      dans la vidéo.
+    - Choix : l'écran entier, appelé par son nom (`gpu-screen-recorder -w DP-1`), sans le portail. Pendant la prise,
+      le Monteur demande à KWin toutes les demi-secondes la place de la fenêtre de VerdierCAM et celle de la souris.
+      Il les note à côté de la prise (`place <prise>.jsonl`). Les gestes sont décalés de la place de la fenêtre à leur
+      instant : les zooms restent justes même si la fenêtre n'est pas agrandie ou si elle bouge. Avec deux écrans, la
+      bascule suit la souris d'après KWin, même hors de VerdierCAM. Hors de VerdierCAM, il n'y a pas de geste, donc
+      pas de zoom : on voit l'écran entier. Sans KWin, c'est le portail, comme avant. Sous Windows, ce sera la
+      capture de l'écran et la place de la fenêtre (avec l'étape 4 de `deux-ecrans.md`).
+    - À savoir : les notifications de l'écran entier se verront. Il vaut mieux mettre « Ne pas déranger » pendant la
+      prise. Le Monteur ne change pas ce réglage tout seul.
+
 ## Le plan, dans l'ordre
 
 Les priorités d'abord (1, 4, 2, 6, 11), puis le reste du plus petit au plus gros (12, 3, 9, 5, 13, 14, 15, 10, 8, 7).
+L'idée 16, ajoutée en route, passe juste après H (étape Q) : c'est un vrai manque dans ses prises, et elle
+s'appuie sur la place de la fenêtre donnée par KWin (étape D).
 Chaque étape a ses contrôles. Un contrôle neuf est saboté une fois pour le voir rouge.
 
 | Étape | Idée | Contrôles |
@@ -135,6 +158,7 @@ Chaque étape a ses contrôles. Un contrôle neuf est saboté une fois pour le v
 | F | 11 | test noyau : les extraits sur une transcription et des zooms fabriqués (bornés aux phrases, 20 à 60 s, sans chevauchement, les mieux notés d'abord) ; test de rendu sur une petite vidéo : 1080 × 1920, durée, son |
 | G | 12 | test noyau : chapitres d'office, ceux qu'on a écrits gardés, moins de 10 s fusionnés |
 | H | 3 | test appli : la ligne dit le bon cas (ouvert, à lancer, deux écrans) |
+| Q | 16 (faite juste après H) | test noyau : les gestes décalés de la place de la fenêtre à leur instant (fenêtre déplacée pendant la prise), la bascule d'après la souris quand elle sort de VerdierCAM ; test appli : un faux enregistreur appelé par le nom de l'écran, le fichier `place` écrit pendant la prise |
 | I | 9 | test noyau : la marque posée, sautée avec Tab, gardée dans le projet |
 | J | 5 | test noyau : ordre par l'heure (métadonnée, nom de fichier), durée d'une photo ; test de rendu : fondu, niveau du son |
 | K | 13 | test noyau : le modèle enregistré, relu, appliqué |
@@ -149,6 +173,20 @@ Chaque étape a ses contrôles. Un contrôle neuf est saboté une fois pour le v
 - un court rapport part à l'orchestrateur après chaque groupe : A–B, C–D, E–F, puis le reste ;
 - les constructions restent au débogage, à -j4, et seulement quand l'orchestrateur a dit « à toi ».
 
+## Où on en est (09/12/2026)
+
+Sur la branche `claude/quinze-idees` du Monteur ; rien n'est poussé, rien n'est publié.
+
+| Étape | État | Contrôles (sabotés une fois, rouges) |
+|---|---|---|
+| A | commitée dans VerdierCAM, branche `claude/journal-sur-demande-2` (353fc1332), à fusionner par l'orchestrateur | `journal_video_sur_demande` ; saboté : la demande retirée ne ferme plus le journal |
+| B | commitée | noyau `la_demande_se_pose_se_lit_et_se_retire` ; appli `la_reponse_a_la_demande`, `la_demande_avec_un_faux_verdiercam` (un script shell fait le faux VerdierCAM) ; sabotés : la demande jamais retirée, la réponse jamais vue |
+| C à H | écrites le 07/12, construites et vertes ensemble le 09/12, à commiter par groupe | |
+
 ## Ce qui n'est pas fait
 
-Rien pour l'instant : le chantier commence le 07/12/2026.
+- Étape F : le recadrage d'un réel reste le même tout du long. Il est placé au centre des zooms de l'extrait, pesés
+  par leur durée, et ne suit pas chaque zoom. Les sous-titres s'écrivent dans la bande gardée.
+- Étape H : le bouton du nanoKONTROL2 pour filmer fait désormais comme le bouton Filmer du ruban : il filme VerdierCAM.
+- Étape I (lire ×2) : le lecteur ne sait pas encore lire plus vite avec le son. Il faudra d'abord l'écrire et
+  l'essayer dans `crates/media`.

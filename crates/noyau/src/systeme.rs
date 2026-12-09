@@ -93,6 +93,43 @@ pub fn verdiercam() -> PathBuf {
     choisi.into_iter().chain(a_cote).find(|p| p.is_file()).unwrap_or(defaut)
 }
 
+/// LE JOURNAL SUR DEMANDE (07/12/2026, `docs/quinze-idees.md`, idée 1 ; Christophe : « on va prendre tout ce qu'il
+/// propose »). Le gnome a été filmé 30 min sans gestes : VerdierCAM était déjà ouvert, et `VCAM_JOURNAL_VIDEO` ne se
+/// pose qu'au lancement. Le Monteur pose donc une DEMANDE, un petit fichier dont la première ligne est le dossier des
+/// gestes ; un VerdierCAM ouvert le lit chaque seconde, ouvre un journal neuf, et le ferme quand la demande disparaît
+/// (`src/app/JournalVideo.h` de VerdierCAM). Le fichier : `VCAM_DEMANDE_JOURNAL` si elle est posée (les essais), sinon
+/// `verdiercam-journal-video` dans `$XDG_RUNTIME_DIR` (le dossier temporaire sous Windows, ou sans lui) : le même
+/// chemin des deux côtés.
+pub fn chemin_demande_journal() -> PathBuf {
+    if let Some(c) = std::env::var_os("VCAM_DEMANDE_JOURNAL").filter(|c| !c.is_empty()) {
+        return PathBuf::from(c);
+    }
+    let dossier = if cfg!(windows) { None } else { std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) };
+    dossier.map_or_else(std::env::temp_dir, PathBuf::from).join("verdiercam-journal-video")
+}
+
+/// Pose la demande : VerdierCAM écrira ses gestes dans `gestes`.
+pub fn poser_demande_journal(gestes: &Path) -> std::io::Result<()> {
+    let _ = std::fs::create_dir_all(gestes);
+    std::fs::write(chemin_demande_journal(), format!("{}\n", gestes.display()))
+}
+
+/// Retire la demande (la prise finie, ou une demande oubliée au lancement) : VerdierCAM ferme son journal.
+pub fn retirer_demande_journal() {
+    let _ = std::fs::remove_file(chemin_demande_journal());
+}
+
+/// Un journal `gestes *.jsonl` écrit dans `gestes` depuis `depuis` : VerdierCAM a répondu à la demande.
+pub fn journal_apparu(gestes: &Path, depuis: std::time::SystemTime) -> bool {
+    let Ok(entrees) = std::fs::read_dir(gestes) else { return false };
+    entrees.flatten().any(|e| {
+        let nom = e.file_name().to_string_lossy().into_owned();
+        nom.starts_with("gestes ")
+            && nom.ends_with(".jsonl")
+            && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= depuis)
+    })
+}
+
 /// UN VERDIERCAM DÉJÀ OUVERT (25/11/2026). Filmer VerdierCAM le relançait toujours, et Christophe, qui l'a souvent
 /// ouvert avec un travail dedans, repartait de zéro. `Some(vrai)` : un VerdierCAM ouvert note ses gestes dans
 /// `gestes` (lancé par le Monteur, `VCAM_JOURNAL_VIDEO` le dit dans son environnement) ; `Some(faux)` : ouvert sans
@@ -133,6 +170,68 @@ fn verdiercam_ouvert_dans(proc: &Path, gestes: &Path) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_demande_se_pose_se_lit_et_se_retire() {
+        let d = std::env::temp_dir().join(format!("monteur-demande-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // SAFETY : ce seul test du crate touche VCAM_DEMANDE_JOURNAL.
+        unsafe { std::env::set_var("VCAM_DEMANDE_JOURNAL", d.join("demande")) };
+        assert_eq!(chemin_demande_journal(), d.join("demande"));
+        let gestes = d.join("gestes à moi");
+        let avant = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        poser_demande_journal(&gestes).unwrap();
+        // La première ligne, telle que VerdierCAM la lit : le dossier, puis un saut de ligne.
+        assert_eq!(std::fs::read_to_string(d.join("demande")).unwrap(), format!("{}\n", gestes.display()));
+        assert!(!journal_apparu(&gestes, avant), "pas encore de journal");
+        std::fs::write(gestes.join("notes.txt"), "").unwrap();
+        std::fs::write(gestes.join("gestes 2026-12-07 09-00-00.jsonl"), "{}").unwrap();
+        assert!(journal_apparu(&gestes, avant));
+        assert!(!journal_apparu(&gestes, std::time::SystemTime::now() + std::time::Duration::from_secs(60)), "un vieux journal ne compte pas");
+        retirer_demande_journal();
+        assert!(!d.join("demande").exists());
+
+        // Un faux VerdierCAM, qui lit la demande comme le vrai (la première ligne ; ici toutes les 50 ms) : il ouvre un
+        // journal dans le dossier demandé, et le ferme par « fin » quand la demande disparaît.
+        let demande = d.join("demande");
+        let faux = std::thread::spawn(move || {
+            let debut = std::time::Instant::now();
+            let mut ouvert: Option<PathBuf> = None;
+            while debut.elapsed() < std::time::Duration::from_secs(10) {
+                let lue = std::fs::read_to_string(&demande).ok().and_then(|t| t.lines().next().map(str::to_owned)).filter(|l| !l.is_empty());
+                match (lue, &ouvert) {
+                    (Some(dossier), None) => {
+                        let f = Path::new(&dossier).join("gestes 2026-12-07 10-00-00.jsonl");
+                        std::fs::write(&f, "{\"type\":\"entete\",\"format\":1}\n").unwrap();
+                        ouvert = Some(f);
+                    }
+                    (None, Some(f)) => {
+                        let t = std::fs::read_to_string(f).unwrap();
+                        std::fs::write(f, t + "{\"type\":\"fin\"}\n").unwrap();
+                        return true;
+                    }
+                    _ => {}
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            false
+        });
+        let gestes = d.join("gestes neufs");
+        let avant = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        poser_demande_journal(&gestes).unwrap();
+        let attente = std::time::Instant::now();
+        while !journal_apparu(&gestes, avant) {
+            assert!(attente.elapsed() < std::time::Duration::from_secs(3), "le faux VerdierCAM n'a pas répondu");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        retirer_demande_journal();
+        assert!(faux.join().unwrap(), "la demande retirée n'a pas fermé le journal");
+        let journal = std::fs::read_to_string(gestes.join("gestes 2026-12-07 10-00-00.jsonl")).unwrap();
+        assert!(journal.ends_with("{\"type\":\"fin\"}\n"), "{journal}");
+        unsafe { std::env::remove_var("VCAM_DEMANDE_JOURNAL") };
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn un_chemin_se_lance_tel_quel() {
