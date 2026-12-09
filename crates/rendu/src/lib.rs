@@ -151,6 +151,22 @@ pub struct ClipSon<'a> {
     pub son: bool,
 }
 
+/// Sous la musique (idée 15), à son niveau doux : −12 dB.
+pub const MUSIQUE_DOUCE: &str = "-12dB";
+
+/// LA MUSIQUE SOUS LES PASSAGES SANS VOIX (08/12/2026, `docs/quinze-idees.md`, idée 15). Elle passe sous le son monté,
+/// à `MUSIQUE_DOUCE`, et la voix la baisse d'elle-même : le son monté sert de clé à un compresseur (sidechaincompress),
+/// qui la descend d'environ 18 dB dès qu'on parle (seuil à −40 dB, rapport 20), en 0,15 s, et la remonte en 1 s une fois
+/// la phrase finie. Le carton de fin, collé après, n'en a pas.
+fn graphe_musique(son: &str, entree: usize) -> String {
+    format!(
+        "{son}asplit=2[son_monte][cle];\
+         [{entree}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={MUSIQUE_DOUCE}[musique];\
+         [musique][cle]sidechaincompress=threshold=0.01:ratio=20:attack=150:release=1000[musique_baissee];\
+         [son_monte][musique_baissee]amix=inputs=2:normalize=0:duration=first[avec_musique]"
+    )
+}
+
 /// Le graphe du son. Sans intercalée, celui du Monteur 1. Avec : la prise est découpée aux instants
 /// des intercalées, et leur son (ou un silence) se glisse entre les morceaux.
 fn graphe_son(retire: &[(f64, f64)], clips: &[ClipSon], fondus: &[(f64, f64, f64)]) -> String {
@@ -194,7 +210,7 @@ fn graphe_son(retire: &[(f64, f64)], clips: &[ClipSon], fondus: &[(f64, f64, f64
 
 #[allow(clippy::too_many_arguments)]
 /// `voix` : le son de la prise, ou son WAV débruité (mêmes instants).
-pub fn commande_encodage(voix: &Path, sortie: &Path, l: u32, h: u32, ips: &str, retire: &[(f64, f64)], son: bool, clips: &[ClipSon], fondus: &[(f64, f64, f64)], volume: Option<&str>, pre: &Prereglage, enc: Encodeur) -> Vec<String> {
+pub fn commande_encodage(voix: &Path, sortie: &Path, l: u32, h: u32, ips: &str, retire: &[(f64, f64)], son: bool, clips: &[ClipSon], fondus: &[(f64, f64, f64)], volume: Option<&str>, pre: &Prereglage, enc: Encodeur, musique: Option<&Path>) -> Vec<String> {
     let mut cmd = vec![s("ffmpeg"), s("-v"), s("error"), s("-y"), s("-nostats")];
     cmd.extend(enc.avant_entrees());
     cmd.extend([s("-f"), s("rawvideo"), s("-pix_fmt"), s("rgba"), s("-s"), format!("{l}x{h}"), s("-r"), s(ips), s("-i"), s("-")]);
@@ -203,10 +219,17 @@ pub fn commande_encodage(voix: &Path, sortie: &Path, l: u32, h: u32, ips: &str, 
         for c in clips.iter().filter(|c| c.son) {
             cmd.extend([s("-i"), c.chemin.to_string_lossy().into_owned()]);
         }
-        let (graphe, sortie_son) = match volume {
+        let (mut graphe, mut sortie_son) = match volume {
             Some(v) => (format!("{};[a]{v}[fort]", graphe_son(retire, clips, fondus)), "[fort]"),
             None => (graphe_son(retire, clips, fondus), "[a]"),
         };
+        if let Some(m) = musique {
+            // En boucle autant qu'il faut ; son entrée vient après celles des intercalées qui ont du son.
+            let entree = 2 + clips.iter().filter(|c| c.son).count();
+            cmd.extend([s("-stream_loop"), s("-1"), s("-i"), m.to_string_lossy().into_owned()]);
+            graphe = format!("{graphe};{}", graphe_musique(sortie_son, entree));
+            sortie_son = "[avec_musique]";
+        }
         cmd.extend([s("-filter_complex"), graphe, s("-map"), s("0:v"), s("-map"), s(sortie_son)]);
         // En stéréo : le WAV débruité est mono, et une voix mono passe à l'identique dans les deux canaux.
         cmd.extend([s("-ac"), s("2"), s("-c:a"), s("aac"), s("-b:a"), s("192k"), s("-shortest")]);
@@ -791,7 +814,15 @@ fn rendre_avec(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, s
     };
     let source_son = if debruite { wav.0.as_path() } else { video };
     let volume = if son { filtre_son(source_son, debruite, &retire, &clips, &fondus, voix) } else { None };
-    let mut encodeur = lancer(&commande_encodage(source_son, &partiel, lo, ho, &ips_texte, &retire, son, &clips, &fondus, volume.as_deref(), pre, enc), true)?;
+    // La musique, si elle est choisie et se trouve (un fichier déplacé : le rendu se fait sans elle, et le dit).
+    let musique = montage.reglages.musique.as_ref().filter(|_| son).map(|m| dossier.join(m)).filter(|m| {
+        let la = m.exists();
+        if !la {
+            eprintln!("musique introuvable : {}", m.display());
+        }
+        la
+    });
+    let mut encodeur = lancer(&commande_encodage(source_son, &partiel, lo, ho, &ips_texte, &retire, son, &clips, &fondus, volume.as_deref(), pre, enc, musique.as_deref()), true)?;
     let mut entree = encodeur.stdin.take().expect("entrée de l'encodeur");
     let erreurs = encodeur.stderr.take();
     // Lue à part : ffmpeg bloquerait s'il remplissait sa sortie d'erreur.
@@ -1040,6 +1071,53 @@ mod tests_volume {
         assert_eq!(*suivi.encodeur.lock().unwrap(), Encodeur::X264);
         let infos = infos.unwrap();
         assert!((infos.duree - 2.0).abs() < 0.2 && infos.son, "{infos:?}");
+    }
+
+    /// Le niveau efficace (dB) du son de `f` entre `a` et `b`, filtré autour de `hz`.
+    fn niveau_autour(f: &Path, hz: u32, a: f64, b: f64) -> f64 {
+        let o = Command::new("ffmpeg")
+            .args(["-v", "info", "-nostats", "-i"])
+            .arg(f)
+            .args(["-af", &format!("atrim={a}:{b},bandpass=f={hz}:w=60,bandpass=f={hz}:w=60,astats=metadata=0:reset=0"), "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let t = String::from_utf8_lossy(&o.stderr);
+        let ligne = t.lines().rfind(|l| l.contains("RMS level dB")).unwrap_or_else(|| panic!("pas de niveau : {t}"));
+        ligne.rsplit(':').next().unwrap().trim().parse().unwrap_or(f64::NEG_INFINITY)
+    }
+
+    /// UNE MUSIQUE DOUCE (idée 15) : une « voix » fabriquée (300 Hz, de 2 à 4 s) et une musique (1 000 Hz). La musique
+    /// joue sous le silence et baisse nettement sous la voix, puis remonte ; la voix, elle, ne bouge pas.
+    #[test]
+    fn la_musique_baisse_sous_la_voix() {
+        let d = std::env::temp_dir().join(format!("musique-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (v, s, m) = (d.join("prise.mp4"), d.join("sortie.mp4"), d.join("air.wav"));
+        let fait = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=30:d=7"])
+            .args(["-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*300*t)*between(t,2,4)':s=48000:d=7"])
+            // En stéréo : l'AAC d'ffmpeg 9.1 en mono à 192k tourne à vide sur un silence pur (vu le 09/12/2026 ; le rendu,
+            // lui, sort toujours en stéréo).
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-ac", "2", "-c:a", "aac", "-b:a", "192k"])
+            .arg(&v)
+            .status()
+            .unwrap();
+        assert!(fait.success());
+        // Une musique plus courte que la prise : elle tourne en boucle.
+        assert!(Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=3"]).arg(&m).status().unwrap().success());
+        let mut montage = Montage { duree: 7.0, largeur: 64, hauteur: 48, ..Montage::default() };
+        montage.reglages.musique = Some("air.wav".into());
+        rendre(&v, &montage, &Voix::aucune(), &noyau::prereglages::PREREGLAGES[0], &s, &Suivi::default()).unwrap();
+        let (avant, pendant, apres) = (niveau_autour(&s, 1000, 0.5, 1.5), niveau_autour(&s, 1000, 2.8, 3.8), niveau_autour(&s, 1000, 5.8, 6.8));
+        let voix = niveau_autour(&s, 300, 2.5, 3.5);
+        let duree = sonder(&s).map(|i| i.duree).unwrap_or(0.0);
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(avant > -40.0, "la musique joue sous le silence : {avant} dB");
+        assert!(avant - pendant > 12.0, "baissée sous la voix : {avant} dB puis {pendant} dB");
+        assert!((apres - avant).abs() < 3.0, "remontée après la voix (en boucle) : {apres} dB contre {avant} dB");
+        assert!(voix > -20.0, "la voix reste : {voix} dB");
+        assert!((duree - 7.0).abs() < 0.2, "la durée de la prise, pas plus : {duree} s");
     }
 
     /// Sur cette machine, à la main (`cargo test -p rendu essai_vaapi -- --ignored`) : le rendu par la carte, sans repli.

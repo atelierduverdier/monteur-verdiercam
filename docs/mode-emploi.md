@@ -156,6 +156,10 @@ Tout est à relire : rien n'est figé, chaque élément se change dans la ligne 
 - **L'inspecteur** règle l'élément choisi (début, fin, grossissement, texte…), sinon le montage entier : montrer les
   zooms (décochée, l'image reste entière ; les zooms restent sur leur piste, prêts à revenir), les clics, les étiquettes, les sous-titres (incrustés dans l'image, ou à part en .srt), le fondu aux coupes, le carton
   « Fait avec VerdierCAM » à la fin.
+- **Une musique douce** : dans l'inspecteur, quand rien n'est choisi, « Musique : choisir un fichier… » (un fichier à
+  toi : rien n'est fourni). Au rendu, elle joue doucement sous toute la vidéo, en boucle s'il le faut, et baisse
+  d'elle-même d'environ 18 dB dès que tu parles, pour remonter en une seconde après la phrase. Elle ne passe pas sous
+  le carton de fin. Le fichier est retenu par rapport au dossier de la prise : range-le à côté d'elle.
 - **Le panneau Texte** montre tout ce que tu dis : un clic va à la phrase, « Couper » la retire du montage.
 - **Les vidéos insérées** (Intercaler, Par-dessus) : une autre vidéo qui coupe la prise, ou qui passe par-dessus
   pendant que ta voix continue.

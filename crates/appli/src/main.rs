@@ -337,6 +337,7 @@ fn dossier_de_depart(fiches: &Fiches) -> PathBuf {
 type Filtre = (&'static str, &'static [&'static str]);
 const FILTRE_VIDEOS: Filtre = ("Vidéos", &["mp4", "mkv", "mov", "MP4", "MKV", "MOV"]);
 const FILTRE_PROJETS: Filtre = ("Projets du Monteur", &["monteur"]);
+const FILTRE_SONS: Filtre = ("Musiques", &["mp3", "ogg", "opus", "flac", "wav", "m4a", "aac", "MP3", "OGG", "FLAC", "WAV", "M4A"]);
 /// La webcam filmée avec la prise `video` (instant 0 à l'heure `debut`) prend son nom, et le montage de la prise
 /// l'incruste, calée. Rend ce que le message de fin en dit.
 fn ranger_webcam(video: &Path, debut: f64, webcam: Result<(PathBuf, f64), String>, en_grand: &[noyau::montage::EnGrand]) -> String {
@@ -2602,6 +2603,31 @@ impl Monteur {
                 change |= ui.checkbox("Carton « Fait avec VerdierCAM » à la fin", &mut r.carton_fin);
                 if ui.is_item_hovered() {
                     ui.tooltip_text("2 s à la fin, au rendu : le logo, « Fait avec VerdierCAM », verdiercam.fr. Sur la vidéo avec vignette ; sans vignette écrite, sur le montage YouTube.");
+                }
+                // UNE MUSIQUE DOUCE SOUS LES PASSAGES SANS VOIX (08/12/2026, `docs/quinze-idees.md`, idée 15).
+                let dossier_prise = p.video.parent().unwrap_or(Path::new(".")).to_path_buf();
+                match r.musique.clone() {
+                    None => {
+                        if ui.button("Musique : choisir un fichier…")
+                            && let Some(f) = choisir_un_fichier(&dossier_prise, "Une musique douce sous les passages sans voix", FILTRE_SONS)
+                        {
+                            // Relative au dossier de la prise, comme les vidéos insérées : elle suit la prise rangée avec elle.
+                            let nom = f.strip_prefix(&dossier_prise).unwrap_or(&f).to_string_lossy().into_owned();
+                            r.musique = Some(nom);
+                            change = true;
+                        }
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text("Au rendu, elle joue doucement sous toute la vidéo et baisse toute seule quand tu parles. Pas sous le carton de fin.");
+                        }
+                    }
+                    Some(m) => {
+                        let nom = Path::new(&m).file_name().map_or(m.clone(), |n| n.to_string_lossy().into_owned());
+                        ui.text_wrapped(format!("Musique : {nom}, baissée sous la voix."));
+                        if ui.small_button("Retirer la musique") {
+                            r.musique = None;
+                            change = true;
+                        }
+                    }
                 }
                 let mut fondu = r.fondu as f32;
                 ui.set_next_item_width(120.0);

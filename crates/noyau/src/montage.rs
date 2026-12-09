@@ -359,6 +359,10 @@ pub struct Reglages {
     /// les sous-titres s'écrivent pour ne pas être rognés. Jamais écrite : elle ne vit que le temps du rendu.
     #[serde(skip)]
     pub bande_sous_titres: Option<(f64, f64)>,
+    /// UNE MUSIQUE DOUCE SOUS LES PASSAGES SANS VOIX (08/12/2026, `docs/quinze-idees.md`, idée 15) : son fichier,
+    /// relatif au dossier de la prise comme les vidéos insérées. Elle baisse toute seule sous la voix, au rendu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub musique: Option<String>,
     #[serde(flatten)]
     pub autres: Autres,
 }
@@ -388,6 +392,7 @@ impl Default for Reglages {
             carton_fin: true,
             montrer_zooms: true,
             bande_sous_titres: None,
+            musique: None,
             autres: Autres::new(),
         }
     }
