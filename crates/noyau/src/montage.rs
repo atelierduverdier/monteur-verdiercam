@@ -413,6 +413,10 @@ pub struct Montage {
     pub chapitres: Vec<Chapitre>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub webcam: Option<Webcam>,
+    /// RELIRE EN 5 MINUTES (08/12/2026, `docs/quinze-idees.md`, idée 9) : les instants « à revoir », posés avec R en
+    /// relisant, sautés avec Tab. Le Monteur 1 ne les connaît pas : un montage réenregistré par lui les perd.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marques: Vec<f64>,
     pub reglages: Reglages,
     #[serde(flatten)]
     pub autres: Autres,
@@ -435,11 +439,15 @@ impl Default for Montage {
             insertions: Vec::new(),
             chapitres: Vec::new(),
             webcam: None,
+            marques: Vec::new(),
             reglages: Reglages::default(),
             autres: Autres::new(),
         }
     }
 }
+
+/// Deux marques plus proches que ça n'en font qu'une : R une seconde fois au même endroit la retire.
+pub const MARQUE_PROCHE: f64 = 0.5;
 
 /// Les éléments d'une liste ; un élément illisible (fichier retouché à la main) est sauté, comme
 /// le fait le Monteur 1.
@@ -499,6 +507,10 @@ impl Montage {
             insertions: elements(&mut d, "insertions"),
             chapitres: elements(&mut d, "chapitres"),
             webcam: d.remove("webcam").and_then(|w| serde_json::from_value(w).ok()),
+            marques: match d.remove("marques") {
+                Some(Value::Array(l)) => l.iter().filter_map(Value::as_f64).filter(|t| t.is_finite() && *t >= 0.0).collect(),
+                _ => Vec::new(),
+            },
             reglages: match d.remove("reglages") {
                 Some(r @ Value::Object(_)) => serde_json::from_value(r).unwrap_or_default(),
                 _ => Reglages::default(),
@@ -543,8 +555,31 @@ impl Montage {
         self.coupes.sort_by(|a, b| ordre(a.debut, b.debut));
         self.insertions.sort_by(|a, b| ordre(a.t, b.t));
         self.chapitres.sort_by(|a, b| ordre(a.t, b.t));
+        self.marques.sort_by(|a, b| ordre(*a, *b));
         if let Some(w) = &mut self.webcam {
             w.en_grand.sort_by(|a, b| ordre(a.debut, b.debut));
+        }
+    }
+
+    /// R : une marque « à revoir » à `t`, ou, s'il y en a déjà une tout près, elle s'en va. Rend vrai si elle est posée.
+    pub fn basculer_marque(&mut self, t: f64) -> bool {
+        if let Some(i) = self.marques.iter().position(|m| (m - t).abs() < MARQUE_PROCHE) {
+            self.marques.remove(i);
+            return false;
+        }
+        self.marques.push(t.max(0.0));
+        self.marques.sort_by(f64::total_cmp);
+        true
+    }
+
+    /// Tab : la marque après `t` (avant, avec Maj), en repartant de l'autre bout au dernier ; `None` sans marque.
+    pub fn marque_suivante(&self, t: f64, en_arriere: bool) -> Option<f64> {
+        // La tête posée sur une marque (ou à peine après, en lecture) ne la retrouve pas.
+        const PAS: f64 = 0.25;
+        if en_arriere {
+            self.marques.iter().rev().find(|&&m| m < t - PAS).or(self.marques.last()).copied()
+        } else {
+            self.marques.iter().find(|&&m| m > t + PAS).or(self.marques.first()).copied()
         }
     }
 
@@ -841,5 +876,37 @@ mod tests_webcam {
         w.largeur = 0.9;
         let ((x, _, l, _), _) = w.place(5.0, 1920.0, 1200.0, 1280.0, 720.0);
         assert!(l <= WEBCAM_MAX * 1920.0 + 1e-9 && x + l <= 1920.0 + 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod tests_marques {
+    use super::*;
+
+    /// RELIRE EN 5 MINUTES (idée 9) : R pose une marque, R au même endroit la retire ; Tab va de l'une à l'autre et
+    /// repart du début après la dernière (Maj+Tab, à l'envers) ; elles sont gardées dans le montage écrit.
+    #[test]
+    fn les_marques_a_revoir() {
+        let mut m = Montage { duree: 120.0, ..Montage::default() };
+        assert_eq!(m.marque_suivante(10.0, false), None);
+        assert!(m.basculer_marque(30.0));
+        assert!(m.basculer_marque(80.0));
+        assert!(m.basculer_marque(5.0));
+        assert_eq!(m.marques, vec![5.0, 30.0, 80.0]);
+        assert!(!m.basculer_marque(30.2), "R tout près d'une marque la retire");
+        assert_eq!(m.marques, vec![5.0, 80.0]);
+        assert!(m.basculer_marque(30.0));
+        assert_eq!(m.marque_suivante(0.0, false), Some(5.0));
+        assert_eq!(m.marque_suivante(5.0, false), Some(30.0), "posée sur une marque, Tab va à la suivante");
+        assert_eq!(m.marque_suivante(30.1, false), Some(80.0), "à peine après, en lecture : la suivante aussi");
+        // Juste après un saut, l'horloge du son peut lire un poil avant la marque : Tab ne doit pas y rester collé.
+        assert_eq!(m.marque_suivante(29.98, false), Some(80.0), "un poil avant la marque où l'on vient de sauter");
+        assert_eq!(m.marque_suivante(30.02, true), Some(5.0), "à l'envers aussi");
+        assert_eq!(m.marque_suivante(90.0, false), Some(5.0), "après la dernière, on repart de la première");
+        assert_eq!(m.marque_suivante(30.0, true), Some(5.0));
+        assert_eq!(m.marque_suivante(2.0, true), Some(80.0));
+        let relu = Montage::depuis_valeur(m.en_valeur()).unwrap();
+        assert_eq!(relu.marques, vec![5.0, 30.0, 80.0]);
+        assert!(Montage::default().en_valeur().get("marques").is_none(), "sans marque, rien d'écrit");
     }
 }

@@ -497,6 +497,16 @@ impl Ligne {
         }
         self.debut = self.debut.clamp(0.0, (duree - largeur as f64 * self.par_px).max(0.0));
 
+        // Les marques « à revoir » (idée 9, R en relisant) : un fanion rouge au bas de la règle, un trait léger dessous.
+        for &m in &prise.montage.marques {
+            let xm = self.x_de(m, x0);
+            if xm >= x0 && xm <= x1 {
+                let yr = origine[1] + REGLE;
+                dl.add_line([xm, yr], [xm, bas], charte::vec(charte::ERREUR, 0.35)).build();
+                dl.add_triangle([xm - 5.0, yr - 9.0], [xm + 5.0, yr - 9.0], [xm, yr], c(charte::ERREUR)).filled(true).build();
+            }
+        }
+
         // La tête de lecture.
         let xt = self.x_de(tete, x0);
         if xt >= x0 && xt <= x1 {

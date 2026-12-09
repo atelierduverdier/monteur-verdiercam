@@ -33,6 +33,9 @@ struct Anneau {
     /// Le fil a fini la prise.
     fini: bool,
     volume: f32,
+    /// Lire plus vite (idée 9) : chaque échantillon joué vaut `vitesse` échantillons de la prise, à la même hauteur
+    /// (`etirement`). Un changement passe par un saut : le fil repart de là avec la nouvelle vitesse.
+    vitesse: f64,
 }
 
 pub struct Son {
@@ -63,6 +66,7 @@ impl Son {
             saut: None,
             fini: false,
             volume: 1.0,
+            vitesse: 1.0,
         }));
         let retard = Arc::new(Mutex::new(0.021));
         let (a, r) = (anneau.clone(), retard.clone());
@@ -152,6 +156,15 @@ impl Son {
         }
     }
 
+    /// Lire `v` fois plus vite, à la même hauteur, à partir d'où on en est.
+    pub fn regler_vitesse(&mut self, v: f64) {
+        let t = self.position();
+        if let Ok(mut a) = self.anneau.lock() {
+            a.vitesse = v;
+        }
+        self.aller_a(t);
+    }
+
     pub fn regler_volume(&mut self, v: f32) {
         if let Ok(mut a) = self.anneau.lock() {
             a.volume = v.clamp(0.0, 2.0);
@@ -163,12 +176,12 @@ impl Son {
         let Ok(a) = self.anneau.lock() else { return 0.0 };
         let joue = a.joues as f64 / self.frequence as f64;
         if !self.en_lecture || a.joues == 0 {
-            return a.debut + joue;
+            return a.debut + joue * a.vitesse;
         }
         // Entre deux appels de la sortie, l'horloge avance d'elle-même (au plus un tampon).
         let depuis = a.dernier_appel.map_or(0.0, |d| d.elapsed().as_secs_f64()).min(0.05);
         let retard = self.retard.lock().map_or(0.021, |r| *r);
-        (a.debut + joue + depuis - retard).max(a.debut)
+        (a.debut + (joue + depuis - retard) * a.vitesse).max(a.debut)
     }
 
     /// Le son est-il arrivé au bout de la prise ?
@@ -285,12 +298,14 @@ fn boucle(mut d: DecodeurSon, anneau: Arc<Mutex<Anneau>>, arret: Arc<AtomicBool>
     // Après un saut, les échantillons d'avant l'instant voulu sont jetés.
     let mut cible: Option<f64> = Some(0.0);
     let mut fini = false;
+    let mut etirement = crate::etirement::Etirement::new(frequence, 1.0);
     while !arret.load(Ordering::Relaxed) {
-        let saut = anneau.lock().ok().and_then(|mut a| a.saut.take());
-        if let Some(t) = saut {
+        let saut = anneau.lock().ok().and_then(|mut a| a.saut.take().map(|t| (t, a.vitesse)));
+        if let Some((t, vitesse)) = saut {
             d.aller_a(t);
             cible = Some(t);
             fini = false;
+            etirement = crate::etirement::Etirement::new(frequence, vitesse);
         }
         let place = anneau.lock().map_or(0, |a| plein.saturating_sub(a.echantillons.len()));
         if fini || place == 0 {
@@ -313,6 +328,7 @@ fn boucle(mut d: DecodeurSon, anneau: Arc<Mutex<Anneau>>, arret: Arc<AtomicBool>
             morceau.drain(..jeter);
             cible = None;
         }
+        let morceau = etirement.pousser(&morceau);
         if let Ok(mut a) = anneau.lock() {
             // Un saut arrivé pendant le décodage : ce morceau est d'avant, on le laisse.
             if a.saut.is_none() {

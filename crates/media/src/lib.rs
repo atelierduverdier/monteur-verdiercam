@@ -1,6 +1,7 @@
 //! Lire une prise : l'image et le son décodés en fond, l'horloge prise sur le son quand il y en a
 //! un, les sauts de la tête de lecture.
 
+pub mod etirement;
 pub mod son;
 pub mod sons;
 pub mod video;
@@ -25,6 +26,8 @@ pub struct Lecteur {
     /// que l'horloge ; le son, lui, continue à sa vitesse, comme au rendu, qui ne garde que le
     /// début du son du passage.
     passage: Option<(f64, f64)>,
+    /// RELIRE EN 5 MINUTES (idée 9) : la lecture `vitesse` fois plus vite, le son à la même hauteur.
+    vitesse: f64,
     pub duree: f64,
 }
 
@@ -34,7 +37,7 @@ impl Lecteur {
         taire_les_avertissements();
         let video = video::Video::ouvrir(chemin)?;
         let son = if avec_son { son::Son::ouvrir(chemin)? } else { None };
-        Ok(Self { video, son, depart: None, arret: 0.0, en_lecture: false, parti_de: 0.0, vu: (0.0, Instant::now()), passage: None, duree })
+        Ok(Self { video, son, depart: None, arret: 0.0, en_lecture: false, parti_de: 0.0, vu: (0.0, Instant::now()), passage: None, vitesse: 1.0, duree })
     }
 
     pub fn en_lecture(&self) -> bool {
@@ -55,6 +58,26 @@ impl Lecteur {
         }
     }
 
+    pub fn vitesse(&self) -> f64 {
+        self.vitesse
+    }
+
+    /// Lire `v` fois plus vite (×1 ou ×2), à partir d'où on en est.
+    pub fn regler_vitesse(&mut self, v: f64) {
+        let v = v.clamp(0.5, 4.0);
+        if (v - self.vitesse).abs() < 1e-9 {
+            return;
+        }
+        let t = self.position();
+        self.vitesse = v;
+        self.passage = None;
+        self.arret = t;
+        self.depart = Some((Instant::now(), t));
+        if let Some(s) = &mut self.son {
+            s.regler_vitesse(v);
+        }
+    }
+
     pub fn en_passage(&self) -> bool {
         self.passage.is_some()
     }
@@ -65,7 +88,7 @@ impl Lecteur {
         } else if let Some(s) = &self.son {
             s.position()
         } else {
-            self.depart.map_or(self.arret, |(i, t)| t + i.elapsed().as_secs_f64())
+            self.depart.map_or(self.arret, |(i, t)| t + i.elapsed().as_secs_f64() * self.vitesse)
         };
         t.min(self.duree.max(0.0))
     }

@@ -486,6 +486,29 @@ impl Prise {
         self.modifie();
     }
 
+    /// R : une marque « à revoir » à la tête de lecture, ou celle d'à côté retirée (idée 9).
+    pub fn basculer_marque(&mut self, t: f64) -> String {
+        self.retenir();
+        let posee = self.montage.basculer_marque(noyau::arrondi::arrondi(t, 3));
+        self.modifie();
+        let n = self.montage.marques.len();
+        if posee {
+            format!("Marque « à revoir » posée ({n} en tout) : Tab y revient, R au même endroit la retire.")
+        } else {
+            format!("Marque retirée ({n} restante{}).", if n > 1 { "s" } else { "" })
+        }
+    }
+
+    /// Tab : la tête va à la marque suivante (Maj+Tab : la précédente).
+    pub fn aller_a_la_marque(&mut self, en_arriere: bool) -> Option<String> {
+        let t = self.lecteur.position();
+        let Some(m) = self.montage.marque_suivante(t, en_arriere) else {
+            return Some("Aucune marque : R en pose une à la tête de lecture.".into());
+        };
+        self.lecteur.aller_a(m);
+        None
+    }
+
     /// Les chapitres d'après les ateliers visités. Ceux posés à la main restent.
     pub fn proposer_chapitres(&mut self, dossiers: &[PathBuf]) -> String {
         let Some(j) = noyau::journal::trouver_journal(&self.video, self.montage.duree, dossiers) else {

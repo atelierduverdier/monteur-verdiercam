@@ -188,11 +188,12 @@ Sur la branche `claude/quinze-idees` du Monteur ; rien n'est poussé, rien n'est
 | G | commitée | noyau `tests_chapitres` (posés d'office, ceux qu'on a écrits gardés, moins de 10 s fusionnés, comptés une fois monté) ; sabotés : les proposés tout près d'un chapitre déjà posé gardés (resté vert d'abord : la fusion le couvrait ; un cas ajouté, où seul ce filtre compte, l'a rendu rouge), la fusion arrêtée |
 | H | commitée | appli `la_ligne_de_filmer_dit_le_bon_cas` ; saboté : la ligne qui oublie les deux écrans |
 | Q | commitée | noyau `les_gestes_suivent_la_place_de_la_fenetre` (fenêtre déplacée pendant la prise, écran de droite à 150 %), `la_souris_fait_basculer_hors_de_verdiercam`, `les_releves_s_ecrivent_et_se_relisent`, `les_releves_suivent_leur_prise` ; appli `l_ecran_de_verdiercam_filme_et_sa_place_notee` (faux enregistreur appelé par `-w DP-1`, faux KWin `MONTEUR2_PLACE`, le fichier `place` à côté de la prise) ; à la main, `essai_kwin_sur_le_vrai_bureau` (4 relevés en 2 s). Sabotés, rouges : les gestes pas décalés, la souris comptée sans l'heure de la prise, les relevés qui ne suivent pas la prise rangée, le fichier `place` jeté, un relevé toutes les 5 s |
+| I | commitée | media `etirement::tests` (×2 : deux fois plus court, à 440 Hz comme l'original, même volume, sans saut au recollage ; ×1 tel quel) ; noyau `les_marques_a_revoir` (posée, retirée au même endroit, Tab et Maj+Tab, un poil avant la marque où l'on vient de sauter, gardées dans le montage) ; sabotés : la vitesse oubliée, la recherche de phase retirée (413 Hz au lieu de 440), le pas de Tab à zéro (resté vert d'abord : un cas ajouté, la tête un poil avant la marque, l'a rendu rouge), les marques pas relues |
 
 ## Ce qui n'est pas fait
 
 - Étape F : le recadrage d'un réel reste le même tout du long. Il est placé au centre des zooms de l'extrait, pesés
   par leur durée, et ne suit pas chaque zoom. Les sous-titres s'écrivent dans la bande gardée.
 - Étape H : le bouton du nanoKONTROL2 pour filmer fait désormais comme le bouton Filmer du ruban : il filme VerdierCAM.
-- Étape I (lire ×2) : le lecteur ne sait pas encore lire plus vite avec le son. Il faudra d'abord l'écrire et
-  l'essayer dans `crates/media`.
+- Étape I : l'étirement du son a été vérifié sur des sons fabriqués, pas encore à l'oreille sur une vraie voix. À
+  écouter au premier essai ; une voix qui « tremble » demanderait des fenêtres plus longues (`FENETRE_S`).

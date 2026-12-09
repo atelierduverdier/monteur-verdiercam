@@ -1785,6 +1785,14 @@ impl Monteur {
         if ui.is_key_pressed(Key::W) && !ctrl {
             self.message = p.basculer_webcam(t);
         }
+        if ui.is_key_pressed(Key::R) && !ctrl {
+            self.message = p.basculer_marque(t);
+        }
+        if ui.is_key_pressed(Key::Tab) && !ctrl
+            && let Some(m) = p.aller_a_la_marque(maj)
+        {
+            self.message = m;
+        }
         if ui.is_key_pressed(Key::Z) && !ctrl {
             p.nouveau_zoom(t);
             self.message = "Zoom posé : trace son cadre dans la visionneuse.".into();
@@ -2442,6 +2450,17 @@ impl Monteur {
         ui.same_line();
         if bouton_forme(ui, "fin", Forme::Fin, false, "À la fin") {
             p.lecteur.aller_a(p.montage.duree);
+        }
+        ui.same_line();
+        // RELIRE EN 5 MINUTES (08/12/2026, `docs/quinze-idees.md`, idée 9) : ×2, la voix à la même hauteur.
+        let vite = p.lecteur.vitesse() > 1.0;
+        let _couleur = vite.then(|| ui.push_style_color(StyleColor::Button, charte::c(charte::ACCENT)));
+        if ui.small_button("×2") {
+            p.lecteur.regler_vitesse(if vite { 1.0 } else { 2.0 });
+        }
+        drop(_couleur);
+        if ui.is_item_hovered() {
+            ui.tooltip_text("Relire deux fois plus vite, la voix à la même hauteur. R pose une marque « à revoir », Tab y revient.");
         }
         ui.same_line();
         ui.dummy([10.0, 1.0]);

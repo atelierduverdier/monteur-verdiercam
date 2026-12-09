@@ -157,6 +157,11 @@ Tout est à relire : rien n'est figé, chaque élément se change dans la ligne 
 - **Le panneau Texte** montre tout ce que tu dis : un clic va à la phrase, « Couper » la retire du montage.
 - **Les vidéos insérées** (Intercaler, Par-dessus) : une autre vidéo qui coupe la prise, ou qui passe par-dessus
   pendant que ta voix continue.
+- **Relire vite** : le bouton **×2**, à côté de Lire, relit la prise deux fois plus vite, la voix à la même hauteur
+  (pas de voix de souris). Ce qui te gêne en relisant, marque-le d'un **R** sans t'arrêter : un fanion rouge se pose
+  dans la règle. **Tab** saute ensuite de marque en marque (Maj+Tab, à l'envers), pour y revenir une fois la relecture
+  finie. R au même endroit retire la marque. Les marques sont gardées avec le montage ; elles ne vont pas dans la
+  vidéo.
 
 Les touches :
 
@@ -171,6 +176,8 @@ Les touches :
 | Z | un zoom à la tête |
 | S | couper en deux l'élément choisi |
 | M | un chapitre |
+| R | une marque « à revoir » à la tête (au même endroit : la retire) |
+| Tab, Maj+Tab | la marque suivante, la précédente |
 | W | la webcam en grand à la tête, ou de retour en vignette |
 | Suppr, Échap | supprimer, désélectionner |
 | Ctrl+Z, Ctrl+Maj+Z | annuler, rétablir |
