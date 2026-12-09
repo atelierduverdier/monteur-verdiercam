@@ -382,7 +382,7 @@ fn ligne_filmer(ouvert: Option<bool>, ecrans: usize, trouve: bool) -> String {
 /// Ce que Filmer va faire, lu sur ce poste. Lent (l'enregistreur liste les écrans) : appelé en fond.
 #[cfg(not(windows))]
 fn deviner_filmer(gestes: &Path) -> String {
-    ligne_filmer(noyau::systeme::verdiercam_ouvert(gestes), capture::ecrans_branches().len(), noyau::systeme::verdiercam().exists())
+    ligne_filmer(noyau::systeme::verdiercam_ouvert(gestes).map(|o| o.note), capture::ecrans_branches().len(), noyau::systeme::verdiercam().exists())
 }
 
 /// Sous Windows, un seul écran est filmé ; un VerdierCAM ouvert reçoit la demande de journal.
@@ -411,9 +411,9 @@ struct DemandeJournal {
 }
 
 impl DemandeJournal {
-    /// Pose la demande : VerdierCAM écrira ses gestes dans `gestes`.
-    fn poser(gestes: &Path) -> std::io::Result<Self> {
-        noyau::systeme::poser_demande_journal(gestes)?;
+    /// Pose la demande : VerdierCAM (celui de `pid`, s'il est connu) écrira ses gestes dans `gestes`.
+    fn poser(gestes: &Path, pid: Option<u32>) -> std::io::Result<Self> {
+        noyau::systeme::poser_demande_journal(gestes, pid)?;
         // Une seconde de marge : l'horloge des fichiers n'est pas toujours aussi fine que la nôtre.
         let depuis = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
         Ok(Self { gestes: gestes.to_path_buf(), depuis, posee: std::time::Instant::now(), repondue: false })
@@ -1275,10 +1275,10 @@ impl Monteur {
     /// VerdierCAM déjà ouvert : faux s'il ne l'est pas. Sa fenêtre est reprise comme quand le Monteur le lance.
     #[cfg(not(windows))]
     fn filmer_verdiercam_ouvert(&mut self, gestes: &Path) -> bool {
-        let Some(note) = noyau::systeme::verdiercam_ouvert(gestes) else { return false };
+        let Some(ouvert) = noyau::systeme::verdiercam_ouvert(gestes) else { return false };
         self.filmer_fenetre_verdiercam();
         if self.capture.is_some() {
-            self.message = format!("VerdierCAM est déjà ouvert : on filme sa fenêtre. {}", self.demander_journal(note, gestes));
+            self.message = format!("VerdierCAM est déjà ouvert : on filme sa fenêtre. {}", self.demander_journal(ouvert.note, gestes, ouvert.pid));
         }
         true
     }
@@ -1350,10 +1350,11 @@ impl Monteur {
     #[cfg(windows)]
     fn filmer_verdiercam_ouvert(&mut self, gestes: &Path) -> bool {
         let Some(f) = capture::fenetre_du_programme(&nom_verdiercam()) else { return false };
-        let note = self.verdiercam_pid.is_some_and(|p| capture::processus(f.hwnd) == Some(p));
+        let pid = capture::processus(f.hwnd);
+        let note = self.verdiercam_pid.is_some_and(|p| pid == Some(p));
         self.commencer_capture(&f, false);
         if self.capture.is_some() {
-            self.message = format!("On filme VerdierCAM, déjà ouvert. {}", self.demander_journal(note, gestes));
+            self.message = format!("On filme VerdierCAM, déjà ouvert. {}", self.demander_journal(note, gestes, pid));
         }
         true
     }
@@ -1457,11 +1458,11 @@ impl Monteur {
 
     /// UN VERDIERCAM DÉJÀ OUVERT QUI NE NOTE PAS SES GESTES (07/12/2026, idée 1) : on lui demande de les noter
     /// (noyau::systeme::poser_demande_journal) ; suivre_capture attend sa réponse. Rend la fin du message.
-    fn demander_journal(&mut self, note: bool, gestes: &Path) -> &'static str {
+    fn demander_journal(&mut self, note: bool, gestes: &Path, pid: Option<u32>) -> &'static str {
         if note {
             return gestes_notes(true);
         }
-        match DemandeJournal::poser(gestes) {
+        match DemandeJournal::poser(gestes, pid) {
             Ok(d) => {
                 self.demande_journal = Some(d);
                 "On lui demande de noter ses gestes…"
@@ -3429,7 +3430,7 @@ exit 1
         .unwrap();
         let mut faux = std::process::Command::new("sh").arg(&script).arg(&demande).spawn().unwrap();
         let gestes = d.join("gestes");
-        let mut dj = DemandeJournal::poser(&gestes).unwrap();
+        let mut dj = DemandeJournal::poser(&gestes, None).unwrap();
         let mut reponse = None;
         let attente = std::time::Instant::now();
         while reponse.is_none() && attente.elapsed() < Duration::from_secs(5) {
@@ -3447,7 +3448,7 @@ exit 1
         assert!(journal.ends_with("{\"type\":\"fin\"}\n"), "{journal}");
 
         // Personne ne répond : l'avertissement d'avant au bout de 3 s, la demande retirée.
-        let mut dj = DemandeJournal::poser(&d.join("gestes muets")).unwrap();
+        let mut dj = DemandeJournal::poser(&d.join("gestes muets"), None).unwrap();
         let mut reponse = None;
         while reponse.is_none() {
             reponse = dj.suivre();

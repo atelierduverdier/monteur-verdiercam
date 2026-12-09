@@ -28,6 +28,13 @@ Les idées partent de ses vraies prises :
    - Choix : le Monteur pose une **demande**, un petit fichier `verdiercam-journal-video` dans le dossier d'exécution de
      l'utilisateur (`$XDG_RUNTIME_DIR`, ou le dossier temporaire sous Windows). Le fichier contient le dossier où écrire
      le journal.
+   - Les règles ajoutées le 09/12/2026, après la relecture de la 1.2.52 (M6, m5, m6) :
+     - La demande dit aussi `monteur <pid>`, et `verdiercam <pid>` quand le Monteur sait lequel il filme. Seul ce
+       VerdierCAM répond. Une demande dont le Monteur est fermé est ignorée, et un journal ouvert se ferme.
+     - Chaque VerdierCAM écrit dans son propre fichier, son pid dans le nom : `gestes <date> pid<N>.jsonl`.
+     - La demande et le journal sont créés neufs, sans suivre de lien symbolique ; VerdierCAM ne lit qu'une demande à
+       ce compte.
+     - Un refus, ou un dossier impossible à ouvrir, ne se dit qu'une fois.
    - VerdierCAM regarde ce fichier une fois par seconde. S'il le trouve, et s'il n'écrit pas déjà de journal, il ouvre un
      journal neuf (même format 1). Quand la demande disparaît, il le ferme. Le Monteur retire la demande à l'arrêt de la
      prise.

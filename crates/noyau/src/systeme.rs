@@ -108,10 +108,31 @@ pub fn chemin_demande_journal() -> PathBuf {
     dossier.map_or_else(std::env::temp_dir, PathBuf::from).join("verdiercam-journal-video")
 }
 
-/// Pose la demande : VerdierCAM écrira ses gestes dans `gestes`.
-pub fn poser_demande_journal(gestes: &Path) -> std::io::Result<()> {
+/// Le texte de la demande. La première ligne : le dossier des gestes. Puis `monteur <pid>` : VerdierCAM ignore une
+/// demande dont le Monteur n'est plus ouvert (tué pendant une prise, elle restait et faisait noter toute la séance ;
+/// relecture de la 1.2.52, m6). Et `verdiercam <pid>` quand on sait lequel est filmé : lui seul répond (deux VerdierCAM
+/// ouverts écrivaient dans le même fichier, M6).
+pub fn texte_demande_journal(gestes: &Path, monteur: u32, verdiercam: Option<u32>) -> String {
+    let mut t = format!("{}\nmonteur {monteur}\n", gestes.display());
+    if let Some(v) = verdiercam {
+        t.push_str(&format!("verdiercam {v}\n"));
+    }
+    t
+}
+
+/// Pose la demande : VerdierCAM (celui de `verdiercam`, s'il est connu) écrira ses gestes dans `gestes`. Le fichier
+/// est créé neuf, jamais à travers un lien symbolique posé à sa place (sans `XDG_RUNTIME_DIR`, il est dans le dossier
+/// temporaire commun ; relecture de la 1.2.52, m5) ; s'il ne peut pas l'être, la demande n'est pas posée.
+pub fn poser_demande_journal(gestes: &Path, verdiercam: Option<u32>) -> std::io::Result<()> {
+    use std::io::Write;
     let _ = std::fs::create_dir_all(gestes);
-    std::fs::write(chemin_demande_journal(), format!("{}\n", gestes.display()))
+    let chemin = chemin_demande_journal();
+    let _ = std::fs::remove_file(&chemin);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(&chemin)?.write_all(texte_demande_journal(gestes, std::process::id(), verdiercam).as_bytes())
 }
 
 /// Retire la demande (la prise finie, ou une demande oubliée au lancement) : VerdierCAM ferme son journal.
@@ -130,20 +151,30 @@ pub fn journal_apparu(gestes: &Path, depuis: std::time::SystemTime) -> bool {
     })
 }
 
+/// Un VerdierCAM trouvé ouvert : note-t-il ses gestes, et son pid quand on sait lequel c'est.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerdierCamOuvert {
+    pub note: bool,
+    /// Celui qui note ses gestes, ou le seul ouvert ; `None` quand plusieurs ne notent rien (la demande va alors à tous,
+    /// chacun écrit dans son fichier).
+    pub pid: Option<u32>,
+}
+
 /// UN VERDIERCAM DÉJÀ OUVERT (25/11/2026). Filmer VerdierCAM le relançait toujours, et Christophe, qui l'a souvent
 /// ouvert avec un travail dedans, repartait de zéro. `Some(vrai)` : un VerdierCAM ouvert note ses gestes dans
 /// `gestes` (lancé par le Monteur, `VCAM_JOURNAL_VIDEO` le dit dans son environnement) ; `Some(faux)` : ouvert sans
 /// journal ; `None` : pas de VerdierCAM. Les captures d'essai (`--capture`, sans fenêtre) ne comptent pas. Lu dans
 /// `/proc`, sous Linux ; sous Windows, c'est la fenêtre de VerdierCAM qui le dit (capture_windows.rs).
 #[cfg(target_os = "linux")]
-pub fn verdiercam_ouvert(gestes: &Path) -> Option<bool> {
+pub fn verdiercam_ouvert(gestes: &Path) -> Option<VerdierCamOuvert> {
     verdiercam_ouvert_dans(Path::new("/proc"), gestes)
 }
 
 #[cfg(target_os = "linux")]
-fn verdiercam_ouvert_dans(proc: &Path, gestes: &Path) -> Option<bool> {
+fn verdiercam_ouvert_dans(proc: &Path, gestes: &Path) -> Option<VerdierCamOuvert> {
     use std::os::unix::ffi::OsStrExt;
-    let mut trouve = None;
+    // (pid, note) de chaque VerdierCAM ouvert.
+    let mut trouves: Vec<(u32, bool)> = Vec::new();
     for entree in std::fs::read_dir(proc).ok()?.flatten() {
         if !entree.file_name().as_bytes().iter().all(u8::is_ascii_digit) {
             continue;
@@ -162,9 +193,16 @@ fn verdiercam_ouvert_dans(proc: &Path, gestes: &Path) -> Option<bool> {
         let note = morceaux("environ")
             .split(|o| *o == 0)
             .any(|v| v.strip_prefix(b"VCAM_JOURNAL_VIDEO=").is_some_and(|d| Path::new(OsStr::from_bytes(d)) == gestes));
-        trouve = Some(trouve.unwrap_or(false) || note);
+        if let Some(pid) = entree.file_name().to_str().and_then(|p| p.parse().ok()) {
+            trouves.push((pid, note));
+        }
     }
-    trouve
+    if trouves.is_empty() {
+        return None;
+    }
+    let notant = trouves.iter().find(|t| t.1).map(|t| t.0);
+    let seul = (trouves.len() == 1).then(|| trouves[0].0);
+    Some(VerdierCamOuvert { note: notant.is_some(), pid: notant.or(seul) })
 }
 
 #[cfg(test)]
@@ -181,9 +219,18 @@ mod tests {
         assert_eq!(chemin_demande_journal(), d.join("demande"));
         let gestes = d.join("gestes à moi");
         let avant = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
-        poser_demande_journal(&gestes).unwrap();
-        // La première ligne, telle que VerdierCAM la lit : le dossier, puis un saut de ligne.
-        assert_eq!(std::fs::read_to_string(d.join("demande")).unwrap(), format!("{}\n", gestes.display()));
+        // Un lien posé à la place de la demande (relecture de la 1.2.52, m5) : jamais suivi, le fichier visé reste.
+        std::fs::write(d.join("victime"), "précieux").unwrap();
+        std::os::unix::fs::symlink(d.join("victime"), d.join("demande")).unwrap();
+        poser_demande_journal(&gestes, Some(4242)).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("victime")).unwrap(), "précieux", "le lien a été suivi");
+        assert!(!d.join("demande").is_symlink());
+        // Telle que VerdierCAM la lit : le dossier, le Monteur qui la pose, le VerdierCAM visé (M6 et m6).
+        assert_eq!(
+            std::fs::read_to_string(d.join("demande")).unwrap(),
+            format!("{}\nmonteur {}\nverdiercam 4242\n", gestes.display(), std::process::id())
+        );
+        assert_eq!(texte_demande_journal(Path::new("/g"), 7, None), "/g\nmonteur 7\n", "sans VerdierCAM connu, tous répondent");
         assert!(!journal_apparu(&gestes, avant), "pas encore de journal");
         std::fs::write(gestes.join("notes.txt"), "").unwrap();
         std::fs::write(gestes.join("gestes 2026-12-07 09-00-00.jsonl"), "{}").unwrap();
@@ -219,7 +266,7 @@ mod tests {
         });
         let gestes = d.join("gestes neufs");
         let avant = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
-        poser_demande_journal(&gestes).unwrap();
+        poser_demande_journal(&gestes, None).unwrap();
         let attente = std::time::Instant::now();
         while !journal_apparu(&gestes, avant) {
             assert!(attente.elapsed() < std::time::Duration::from_secs(3), "le faux VerdierCAM n'a pas répondu");
@@ -285,9 +332,12 @@ mod tests {
         std::fs::create_dir_all(d.join("self")).unwrap();
         assert_eq!(verdiercam_ouvert_dans(&d, gestes), None, "ni un autre programme, ni une capture d'essai");
         processus("14", "/tmp/.mount_Verdi/usr/bin/verdiercam", b"verdiercam\0", b"HOME=/maison\0");
-        assert_eq!(verdiercam_ouvert_dans(&d, gestes), Some(false), "ouvert à la main : pas de journal");
+        let ouvert = |note, pid| Some(VerdierCamOuvert { note, pid });
+        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(false, Some(14)), "ouvert à la main : pas de journal ; le seul, visé");
+        processus("16", "/opt/verdiercam", b"verdiercam\0", b"");
+        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(false, None), "deux à la main : on ne sait pas lequel");
         processus("15", "/build/src/app/verdiercam (deleted)", b"verdiercam\0", b"HOME=/maison\0VCAM_JOURNAL_VIDEO=/maison/.local/share/monteur/gestes\0");
-        assert_eq!(verdiercam_ouvert_dans(&d, gestes), Some(true), "lancé par le Monteur : ses gestes sont notés");
+        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(true, Some(15)), "lancé par le Monteur : ses gestes sont notés");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
