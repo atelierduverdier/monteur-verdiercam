@@ -212,6 +212,85 @@ pub fn commande_morceau(source: &Source, m: &Morceau, sortie_l: u32, sortie_h: u
     cmd
 }
 
+/// LES DEUX ÉCRANS ENSEMBLE, EN OPTION (08/12/2026, `docs/quinze-idees.md`, idée 14). L'écran de la souris reste en
+/// entier ; l'autre se pose en bas, dans un coin, au quart de la largeur : du côté où la souris n'est pas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cote {
+    Gauche,
+    Droite,
+}
+
+/// Un bout de la vidéo avec son médaillon : le morceau (l'écran montré en entier), l'écran en médaillon, son côté.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoutMedaillon {
+    pub morceau: Morceau,
+    pub autre: usize,
+    pub cote: Cote,
+}
+
+/// Le plan découpé selon le côté du médaillon. La souris dans la moitié gauche de l'écran montré le met à droite, et
+/// inversement ; un écart de moins de `TENUE` ne le fait pas changer de côté. Sans relevé qui situe la souris : à
+/// droite, ou du côté d'avant.
+pub fn bouts_avec_medaillon(plan: &[Morceau], releves: &[Releve], instant: f64, sources: &[Source]) -> Vec<BoutMedaillon> {
+    let mut bouts = Vec::new();
+    let mut cote = Cote::Droite;
+    for m in plan {
+        let nom = &sources[m.ecran].nom;
+        // Les changements de côté dans ce morceau, comme des bascules (0 : à droite, 1 : à gauche).
+        let code = |c: Cote| usize::from(c == Cote::Gauche);
+        let mut morceaux = vec![Morceau { debut: m.debut, fin: m.fin, ecran: code(cote) }];
+        for r in releves {
+            let t = r.heure - instant;
+            let (Some(souris), Some(sous)) = (r.souris, &r.ecran_souris) else { continue };
+            if sous != nom || t >= m.fin {
+                continue;
+            }
+            let Some(rect) = r.rect_de(nom) else { continue };
+            let voulu = if souris[0] < rect[0] + rect[2] / 2.0 { Cote::Droite } else { Cote::Gauche };
+            let dernier = morceaux.last_mut().expect("jamais vide");
+            if t <= dernier.debut {
+                dernier.ecran = code(voulu); // un relevé d'avant ce morceau dit le côté de départ
+            } else if dernier.ecran != code(voulu) {
+                dernier.fin = t;
+                morceaux.push(Morceau { debut: t, fin: m.fin, ecran: code(voulu) });
+            }
+        }
+        for b in lisser(morceaux, TENUE) {
+            cote = if b.ecran == 1 { Cote::Gauche } else { Cote::Droite };
+            bouts.push(BoutMedaillon { morceau: Morceau { debut: b.debut, fin: b.fin, ecran: m.ecran }, autre: (m.ecran + 1) % sources.len(), cote });
+        }
+    }
+    bouts
+}
+
+/// Le médaillon dans une sortie de `sortie_l` de large : (sa largeur, la marge), en pixels pairs.
+pub fn taille_medaillon(sortie_l: u32) -> (u32, u32) {
+    ((sortie_l / 4) / 2 * 2, (sortie_l / 60).max(2) / 2 * 2)
+}
+
+/// La commande d'un bout avec médaillon : l'écran montré comme `commande_morceau`, l'autre réduit au quart de la largeur
+/// et posé en bas, du côté du bout. S'il finit avant, le médaillon s'efface et la vidéo continue.
+pub fn commande_morceau_medaillon(principal: &Source, autre: &Source, b: &BoutMedaillon, sortie_l: u32, sortie_h: u32, sortie: &Path) -> Vec<String> {
+    let duree = b.morceau.fin - b.morceau.debut;
+    let (largeur, marge) = taille_medaillon(sortie_l);
+    let x = match b.cote {
+        Cote::Gauche => format!("{marge}"),
+        Cote::Droite => format!("main_w-overlay_w-{marge}"),
+    };
+    let graphe = format!(
+        "[0:v]scale={sortie_l}:{sortie_h}:force_original_aspect_ratio=decrease:flags=lanczos,         pad={sortie_l}:{sortie_h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=30[p];         [1:v]scale={largeur}:-2:flags=lanczos,setsar=1,fps=30[m];         [p][m]overlay=x={x}:y=main_h-overlay_h-{marge}:eof_action=pass,format=yuv420p[v]"
+    );
+    let mut cmd: Vec<String> = ["ffmpeg", "-v", "error", "-y", "-nostats"].map(String::from).to_vec();
+    for s in [principal, autre] {
+        let debut = (b.morceau.debut + s.avance).max(0.0);
+        cmd.extend(["-ss".into(), format!("{debut:.3}"), "-t".into(), format!("{duree:.3}"), "-i".into(), s.chemin.to_string_lossy().into_owned()]);
+    }
+    cmd.extend(["-filter_complex".into(), graphe, "-map".into(), "[v]".into(), "-an".into()]);
+    cmd.extend(["-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-g", "60"].map(String::from));
+    cmd.push(sortie.to_string_lossy().into_owned());
+    cmd
+}
+
 /// La liste du démuxeur concat d'ffmpeg.
 pub fn liste_concat(morceaux: &[PathBuf]) -> String {
     morceaux.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''"))).collect()
@@ -356,11 +435,21 @@ fn mouvements(sources: &[Source]) -> Vec<Vec<f64>> {
         .collect()
 }
 
+/// Ce qui guide le collage, en plus du journal : les relevés de KWin pendant la prise (idée 16), `instant` étant
+/// l'heure murale de son début, et l'autre écran montré en médaillon (idée 14).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Guides<'a> {
+    pub releves: &'a [Releve],
+    pub instant: f64,
+    pub medaillon: bool,
+}
+
 /// Colle la vidéo qui suit la souris dans `sortie`, le son pris à `sources[0]` ; avec un journal, pose à côté d'elle
 /// sa traduction (`chemin_journal_traduit`). `decalage` : ce qu'il faut ajouter aux instants du journal pour tomber
 /// sur la prise. `releves` : ceux de KWin pendant la prise (idée 16), `instant` étant l'heure murale de son début ; la
 /// souris qu'ils ont vue décide d'abord, puis le journal, puis le mouvement de l'image. Rend le plan suivi.
-pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, duree: f64, sortie: &Path, releves: &[Releve], instant: f64) -> Result<Vec<Morceau>, String> {
+pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, duree: f64, sortie: &Path, guides: Guides) -> Result<Vec<Morceau>, String> {
+    let Guides { releves, instant, medaillon } = guides;
     if sources.is_empty() || duree <= 0.0 {
         return Err("rien à assembler".into());
     }
@@ -372,10 +461,18 @@ pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, d
     std::fs::create_dir_all(&travail).map_err(|e| format!("{} : {e}", travail.display()))?;
     let resultat = (|| {
         let mut faits = Vec::new();
-        for (i, m) in plan.iter().enumerate() {
-            let bout = travail.join(format!("{i:04}.mp4"));
-            lancer(&commande_morceau(&sources[m.ecran], m, l, h, &bout))?;
-            faits.push(bout);
+        if medaillon && sources.len() >= 2 {
+            for (i, b) in bouts_avec_medaillon(&plan, releves, instant, sources).iter().enumerate() {
+                let bout = travail.join(format!("{i:04}.mp4"));
+                lancer(&commande_morceau_medaillon(&sources[b.morceau.ecran], &sources[b.autre], b, l, h, &bout))?;
+                faits.push(bout);
+            }
+        } else {
+            for (i, m) in plan.iter().enumerate() {
+                let bout = travail.join(format!("{i:04}.mp4"));
+                lancer(&commande_morceau(&sources[m.ecran], m, l, h, &bout))?;
+                faits.push(bout);
+            }
         }
         let liste = travail.join("liste.txt");
         std::fs::write(&liste, liste_concat(&faits)).map_err(|e| e.to_string())?;
@@ -409,6 +506,8 @@ pub struct Releve {
     /// La souris, en points du bureau, et l'écran où elle est.
     pub souris: Option<[f64; 2]>,
     pub ecran_souris: Option<String>,
+    /// Chaque écran du bureau : son nom et sa place en points (idée 14 : de quel côté de son écran est la souris).
+    pub ecrans: Vec<(String, [f64; 4])>,
 }
 
 fn quatre(v: Option<&Value>) -> Option<[f64; 4]> {
@@ -434,6 +533,19 @@ impl Releve {
             echelle: o.get("echelle").and_then(Value::as_f64).filter(|e| e.is_finite() && *e > 0.0).unwrap_or(1.0),
             souris,
             ecran_souris: chaine("ecran_souris"),
+            ecrans: o
+                .get("ecrans")
+                .and_then(Value::as_array)
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|e| {
+                            let a = e.as_array()?;
+                            let nom = a.first()?.as_str()?.to_string();
+                            Some((nom, quatre(Some(&Value::Array(a[1..].to_vec())))?))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 
@@ -448,8 +560,14 @@ impl Releve {
             "echelle": self.echelle,
             "souris": self.souris,
             "ecran_souris": self.ecran_souris,
+            "ecrans": self.ecrans.iter().map(|(n, r)| json!([n, r[0], r[1], r[2], r[3]])).collect::<Vec<_>>(),
         })
         .to_string()
+    }
+
+    /// La place, en points du bureau, de l'écran nommé.
+    pub fn rect_de(&self, nom: &str) -> Option<[f64; 4]> {
+        self.ecrans.iter().find(|(n, _)| n == nom).map(|e| e.1).or(self.ecran_rect.filter(|_| self.ecran.as_deref() == Some(nom)))
     }
 
     /// Où le coin de la zone cliente de la fenêtre tombe dans l'image de son écran, en pixels.
@@ -661,5 +779,23 @@ mod tests {
         assert_eq!(chemin_place(Path::new("/x/2026-12-08 10-00-00.mp4")), PathBuf::from("/x/place 2026-12-08 10-00-00.jsonl"));
         // Une fenêtre de moins de 16 points (réduite) ne compte pas.
         assert_eq!(releve(0.0, r#"{"fenetre":[0,0,4,4]}"#).fenetre, None);
+    }
+
+    /// LES DEUX ÉCRANS ENSEMBLE (idée 14) : le médaillon va du côté où la souris n'est pas, sans changer de côté pour un
+    /// écart de moins de `TENUE` ; la souris sur l'autre écran ne le fait pas bouger.
+    #[test]
+    fn le_medaillon_va_ou_la_souris_n_est_pas() {
+        let sources = [source("DP-1", 1920, 1080), source("DP-2", 1920, 1080)];
+        let s = |heure: f64, x: f64, ecran: &str| {
+            releve(heure, &format!(r#"{{"souris":[{x},500],"ecran_souris":"{ecran}","ecrans":[["DP-1",0,0,1920,1080],["DP-2",1920,0,1920,1080]]}}"#))
+        };
+        let releves = vec![s(99.0, 300.0, "DP-1"), s(104.0, 1500.0, "DP-1"), s(106.0, 200.0, "DP-1"), s(106.5, 1500.0, "DP-1"), s(108.0, 2100.0, "DP-2")];
+        let bouts = bouts_avec_medaillon(&[m(0.0, 10.0, 0)], &releves, 100.0, &sources);
+        let vus: Vec<(f64, f64, usize, Cote)> = bouts.iter().map(|b| (b.morceau.debut, b.morceau.fin, b.autre, b.cote)).collect();
+        assert_eq!(vus, vec![(0.0, 4.0, 1, Cote::Droite), (4.0, 10.0, 1, Cote::Gauche)]);
+        // Sans relevé : à droite. L'écran montré change, le médaillon montre l'autre.
+        let bouts = bouts_avec_medaillon(&[m(0.0, 5.0, 0), m(5.0, 9.0, 1)], &[], 0.0, &sources);
+        assert_eq!(bouts.iter().map(|b| (b.autre, b.cote)).collect::<Vec<_>>(), vec![(1, Cote::Droite), (0, Cote::Droite)]);
+        assert_eq!(taille_medaillon(1920), (480, 32));
     }
 }

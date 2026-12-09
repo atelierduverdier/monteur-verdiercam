@@ -71,7 +71,9 @@ demander. Par exemple, la 3D à côté de VerdierCAM sur le deuxième écran. À
 vidéo qui montre en entier **l'écran où est ta souris**, même quand elle sort de VerdierCAM (le navigateur sur
 l'autre écran) : KDE la suit pendant la prise. Un passage de moins de 2 secondes sur l'autre écran ne
 fait pas changer l'image. Sans KDE, ce sont les gestes de VerdierCAM qui disent où est la souris. S'il ne les note pas non plus, c'est l'écran où
-l'image bouge le plus qui est montré. Les vidéos de chaque écran sont gardées dans le dossier `écrans`, à côté de la prise. Coller les écrans
+l'image bouge le plus qui est montré. Pour voir les deux à la fois, coche Fichier › **Deux écrans : l'autre en médaillon** avant d'arrêter la prise.
+L'écran de ta souris reste en entier, et l'autre se pose en bas, au quart de la largeur, du côté où ta souris n'est
+pas. Le choix est gardé pour les prises suivantes. Les vidéos de chaque écran sont gardées dans le dossier `écrans`, à côté de la prise. Coller les écrans
 réencode la vidéo : sur une longue prise, l'attente dure quelques minutes avant que la prise arrive.
 
 Et dans le menu Fichier, **Enregistrement simple** : une vidéo vite faite, sans décompte ni préparation, toujours

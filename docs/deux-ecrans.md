@@ -64,6 +64,10 @@ Depuis l'idée 16 de `quinze-idees.md` (08/12/2026), la bascule suit d'abord la 
 demi-secondes (`place <prise>.jsonl`), même hors des fenêtres de VerdierCAM. Les lignes `ecran` du journal ne servent
 plus que sans KWin.
 
+Depuis l'idée 14 (08/12/2026), une case du menu Fichier met l'autre écran en médaillon au lieu de basculer
+(`ecrans::bouts_avec_medaillon`, `commande_morceau_medaillon`) : au quart de la largeur, en bas, du côté où la souris
+n'est pas d'après KWin (à droite sans relevé).
+
 ## À essayer chez Christophe
 
 Brancher le deuxième écran (aujourd'hui, seul DP-1 en 1920 × 1200 est allumé). Faire une prise de 2 minutes avec la 3D

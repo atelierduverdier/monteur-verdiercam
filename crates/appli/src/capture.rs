@@ -410,7 +410,19 @@ fn coller_les_ecrans(cible: &Path, instant: f64, decale: f64, premier: &str, aut
     }
     let journal = noyau::journal::trouver_journal(cible, infos.duree, &[noyau::systeme::donnees().join("gestes")]);
     let decalage = journal.as_ref().map_or(0.0, |j| j.debut - instant);
-    ecrans::assembler(&sources, journal.as_ref(), decalage, infos.duree, cible, releves, instant).map(|_| ()).map_err(remettre)
+    let guides = ecrans::Guides { releves, instant, medaillon: medaillon_choisi() };
+    ecrans::assembler(&sources, journal.as_ref(), decalage, infos.duree, cible, guides).map(|_| ()).map_err(remettre)
+}
+
+/// LES DEUX ÉCRANS ENSEMBLE, EN OPTION (idée 14) : la case du menu Fichier, gardée d'une fois sur l'autre par la
+/// présence de ce fichier.
+pub fn chemin_medaillon() -> PathBuf {
+    noyau::systeme::donnees().join("medaillon")
+}
+
+/// L'autre écran en médaillon plutôt que la bascule ?
+pub fn medaillon_choisi() -> bool {
+    chemin_medaillon().exists()
 }
 
 /// Le suivi arrêté, son fichier complet ; `None` sans suivi.

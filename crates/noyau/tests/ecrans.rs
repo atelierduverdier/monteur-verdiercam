@@ -72,7 +72,7 @@ fn la_video_suit_la_souris() {
         Source { nom: "HDMI-A-1".into(), chemin: bleu, largeur: 320, hauteur: 180, avance: 0.0 },
     ];
     let sortie = d.join(format!("{}.mp4", noyau::videos::nom_de_prise(instant)));
-    let plan = ecrans::assembler(&sources, Some(&j), 0.0, 8.0, &sortie, &[], instant).unwrap();
+    let plan = ecrans::assembler(&sources, Some(&j), 0.0, 8.0, &sortie, ecrans::Guides { instant, ..Default::default() }).unwrap();
     // Les allers-retours rapides de 5 à 5,6 s ne font pas clignoter : la principale reprend à 5 s, une fois.
     assert_eq!(
         plan,
@@ -120,10 +120,53 @@ fn sans_journal_l_ecran_qui_bouge() {
         Source { nom: "DP-2".into(), chemin: bouge, largeur: 192, hauteur: 120, avance: 0.0 },
     ];
     let sortie = d.join("prise.mp4");
-    let plan = ecrans::assembler(&sources, None, 0.0, 8.0, &sortie, &[], 0.0).unwrap();
+    let plan = ecrans::assembler(&sources, None, 0.0, 8.0, &sortie, ecrans::Guides::default()).unwrap();
     assert_eq!(plan.len(), 2, "{plan:?}");
     assert_eq!(plan[1].ecran, 1);
     assert!((3.0..=4.0).contains(&plan[1].debut), "{plan:?}");
     assert!(!ecrans::chemin_journal_traduit(&sortie).exists(), "pas de journal, pas de traduction");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// La couleur (r, g, b) d'un petit carré de l'image en (x, y), à l'instant `t`.
+fn couleur_en(f: &Path, t: f64, x: u32, y: u32) -> (u8, u8, u8) {
+    let s = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", &format!("{t}"), "-i"])
+        .arg(f)
+        .args(["-frames:v", "1", "-vf", &format!("crop=4:4:{x}:{y},scale=1:1:flags=area"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .unwrap();
+    let o = s.stdout;
+    assert_eq!(o.len(), 3, "une seule couleur");
+    (o[0], o[1], o[2])
+}
+
+/// LES DEUX ÉCRANS ENSEMBLE (idée 14) : l'écran rouge montré en entier, le bleu en médaillon dans le coin du bas,
+/// du côté où la souris n'est pas (elle est à droite de l'écran rouge : le médaillon va à gauche).
+#[test]
+fn l_autre_ecran_en_medaillon() {
+    let d = jetable("medaillon");
+    let rouge = d.join("DP-1.mp4");
+    let bleu = d.join("DP-2.mp4");
+    ffmpeg(&["-f", "lavfi", "-i", "color=c=red:s=320x200:r=30:d=3", "-f", "lavfi", "-i", "sine=d=3", "-c:v", "libx264", "-c:a", "aac", rouge.to_str().unwrap()]);
+    ffmpeg(&["-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=3", "-c:v", "libx264", bleu.to_str().unwrap()]);
+    let sources = [
+        Source { nom: "DP-1".into(), chemin: rouge, largeur: 320, hauteur: 200, avance: 0.0 },
+        Source { nom: "DP-2".into(), chemin: bleu, largeur: 320, hauteur: 180, avance: 0.0 },
+    ];
+    let releves = vec![ecrans::Releve::lire(r#"{"souris":[250,100],"ecran_souris":"DP-1","ecrans":[["DP-1",0,0,320,200],["DP-2",320,0,320,180]]}"#, 999.0).unwrap()];
+    let sortie = d.join("prise.mp4");
+    let guides = ecrans::Guides { releves: &releves, instant: 1000.0, medaillon: true };
+    let plan = ecrans::assembler(&sources, None, 0.0, 3.0, &sortie, guides).unwrap();
+    assert!(plan.iter().all(|m| m.ecran == 0), "{plan:?}");
+    // Le médaillon : 80 px de large, 45 de haut, à 4 px des bords : de (4, 151) à (84, 196).
+    let (bleu_a, rouge_a) = (|c: (u8, u8, u8)| c.2 > 150 && c.0 < 100, |c: (u8, u8, u8)| c.0 > 150 && c.2 < 100);
+    assert!(bleu_a(couleur_en(&sortie, 1.5, 40, 170)), "le médaillon à gauche : {:?}", couleur_en(&sortie, 1.5, 40, 170));
+    assert!(rouge_a(couleur_en(&sortie, 1.5, 280, 170)), "rien à droite : {:?}", couleur_en(&sortie, 1.5, 280, 170));
+    assert!(rouge_a(couleur_en(&sortie, 1.5, 160, 60)), "l'écran rouge en entier");
+    assert!(rouge_a(couleur_en(&sortie, 1.5, 40, 120)), "au-dessus du médaillon, le rouge");
+    let duree: f64 = sonder(&sortie, "-show_entries format=duration").parse().unwrap();
+    assert!((duree - 3.0).abs() < 0.2, "{duree} s");
+    let _ = std::fs::remove_dir_all(&d);
+}
+

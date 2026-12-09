@@ -63,6 +63,7 @@ const c = workspace.cursorPos;
 r.souris = [c.x, c.y];
 const so = workspace.screenAt(c);
 if (so) r.ecran_souris = so.name;
+r.ecrans = workspace.screens.map(s => [s.name, s.geometry.x, s.geometry.y, s.geometry.width, s.geometry.height]);
 callDBus("{bus}", "{CHEMIN}", "{INTERFACE}", "Place", JSON.stringify(r));
 callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "{nom}");
 "#
@@ -214,6 +215,7 @@ mod tests {
         assert!(s.contains(r#"indexOf("monteur") >= 0"#), "la fenêtre du Monteur n'est pas celle de VerdierCAM");
         assert!(s.contains(r#"indexOf(" · VerdierCAM") >= 0"#), "la 3D à côté n'est pas la principale");
         assert!(s.contains("workspace.screenAt(c)"), "l'écran de la souris");
+        assert!(s.contains("r.ecrans = workspace.screens"), "la place de chaque écran (idée 14)");
         assert!(s.contains(r#""unloadScript", "essai""#));
     }
 

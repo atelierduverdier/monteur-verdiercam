@@ -2958,6 +2958,20 @@ impl Application for Monteur {
                     self.capture_prevue = None;
                     self.filmer_simple();
                 }
+                // LES DEUX ÉCRANS ENSEMBLE, EN OPTION (08/12/2026, `docs/quinze-idees.md`, idée 14) : au lieu de basculer,
+                // l'autre écran dans un coin. Lu à l'arrêt de la prise, quand les écrans se collent.
+                let medaillon = capture::medaillon_choisi();
+                if ui.menu_item_enabled_selected_no_shortcut("Deux écrans : l'autre en médaillon", medaillon, true) {
+                    let r = if medaillon { std::fs::remove_file(capture::chemin_medaillon()) } else { std::fs::write(capture::chemin_medaillon(), b"") };
+                    self.message = match r {
+                        Err(e) => format!("Le choix ne s'écrit pas : {e}"),
+                        Ok(()) if medaillon => "Deux écrans : la vidéo basculera de l'un à l'autre, selon ta souris.".into(),
+                        Ok(()) => "Deux écrans : l'écran de ta souris en entier, l'autre en médaillon dans un coin.".into(),
+                    };
+                }
+                if ui.is_item_hovered() {
+                    ui.tooltip_text("Avec deux écrans : l'autre au quart de la largeur, en bas, du côté où la souris n'est pas, au lieu de basculer.");
+                }
                 // La webcam filmée avec chaque prise (pas avec l'enregistrement simple), puis incrustée au montage.
                 let avec = self.camera_choisie.is_some();
                 if ui.menu_item_enabled_selected_no_shortcut("Filmer aussi la webcam", avec, self.capture.is_none()) {
