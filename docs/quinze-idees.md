@@ -207,3 +207,26 @@ Sur la branche `claude/quinze-idees` du Monteur ; rien n'est poussé, rien n'est
 - Étape H : le bouton du nanoKONTROL2 pour filmer fait désormais comme le bouton Filmer du ruban : il filme VerdierCAM.
 - Étape I : l'étirement du son a été vérifié sur des sons fabriqués, pas encore à l'oreille sur une vraie voix. À
   écouter au premier essai ; une voix qui « tremble » demanderait des fenêtres plus longues (`FENETRE_S`).
+
+## Une idée de plus, notée le 09/12/2026 : tout d'une vidéo au même endroit
+
+Christophe, 09/12/2026 : « Pour le monteur, niveau amélioration, il faudrait quelque chose qui organise très bien les
+répertoires où je fais mes vidéos, avec les sous-titres, les vignettes et tout le reste, bien classé au même endroit
+parce que là, j'en mets partout et j'y comprends rien. »
+
+Ce qui existe déjà : Fichier › Nouveau projet fait un dossier dans Vidéos › Projets, et la prise y part avec son
+montage, sa vignette, ses rendus et ses vidéos insérées (mode d'emploi, « Les prises arrivent… »). Mais rien n'y oblige.
+Le montage du gnome recto verso du 09/12 est resté dans Copies d'écran : la prise, la vignette .png et .jpg, la
+description, deux .srt, le .monteur et le rendu « avec vignette ». Il y a aussi des copies dans
+`~/.cache/montage-gnome/`. C'est le cas qui l'a fait le dire.
+
+L'idée :
+- chaque prise montée devient un projet d'elle-même, au premier « Préparer le montage » ou au premier rendu ;
+- dans son dossier, toujours les mêmes places : la prise, le projet, les sous-titres, la vignette, la description et les
+  chapitres, les rendus (YouTube, réels) ;
+- ce que le Monteur écrit va dans ce dossier, jamais à côté de la prise.
+
+À lui demander le jour venu : ranger seulement les vidéos à venir, ou aussi remettre en ordre celles qui existent ? Ce
+sont des fichiers à lui : on ne les déplace qu'avec son accord, vidéo par vidéo.
+
+Pas de page, rien de validé, rien de codé.
