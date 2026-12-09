@@ -42,8 +42,8 @@ venir sa fenêtre ; si le bureau ne le permet pas, une notification (une boîte 
 
 ## Filmer
 
-Le bouton **Filmer** du ruban filme VerdierCAM. La ligne à côté dit ce qu'il va faire : « VerdierCAM ouvert : sa
-fenêtre, gestes notés », « VerdierCAM lancé et filmé », et avec deux écrans « la vidéo suivra ta souris ».
+Le bouton **Filmer** du ruban filme VerdierCAM. La ligne à côté dit ce qu'il va faire : « VerdierCAM ouvert : son
+écran, gestes notés », « VerdierCAM lancé et filmé », et avec deux écrans « la vidéo suivra ta souris ».
 
 - VerdierCAM **pas ouvert** : le Monteur le lance et filme sa fenêtre. VerdierCAM note alors chacun de tes gestes
   (clics, réglages, boîtes ouvertes) : c'est d'eux que naissent les zooms et les étiquettes.
@@ -52,9 +52,14 @@ fenêtre, gestes notés », « VerdierCAM lancé et filmé », et avec deux écr
   VerdierCAM plus ancien ne sait pas répondre : une notification te le dit. Pour avoir tes gestes, il faut alors le
   fermer et cliquer de nouveau sur Filmer.
 
-Sa fenêtre est filmée sans rien demander : sous Linux, KDE dit au Monteur où elle est, et l'enregistreur filme cette
-zone de l'écran (l'écran entier si elle est en plein écran). Le dialogue de KDE ne revient que si KDE ne la trouve
-pas, et seulement la toute première fois.
+Sous Linux, c'est **l'écran entier** où est VerdierCAM qui est filmé, sans rien demander. Si tu passes un moment sur
+le navigateur (pour montrer une retouche de photo, par exemple), on le voit dans la vidéo. Pendant la prise, KDE dit au
+Monteur, toutes les demi-secondes, où sont la fenêtre de VerdierCAM et ta souris. Les zooms tombent donc juste même
+si la fenêtre n'est pas agrandie ou si tu la déplaces. Sur le navigateur, il n'y a pas de geste noté, donc pas de
+zoom : on voit l'écran entier. Ces relevés sont gardés à côté de la prise (`place <prise>.jsonl`). Les notifications
+se voient aussi : mets « Ne pas déranger » pendant la prise. Le dialogue de KDE ne revient que si KDE ne répond pas,
+et seulement la toute première fois : c'est alors la fenêtre seule qui est filmée, comme avant. Sous Windows, c'est
+toujours la fenêtre.
 
 Pour filmer **autre chose** (une autre fenêtre, ou tout l'écran pour en montrer plusieurs) : Fichier › **Filmer une
 autre fenêtre ou tout l'écran…**. Le choix s'ouvre à chaque fois : sous Linux, le dialogue de KDE (l'écran, une
@@ -63,9 +68,10 @@ fois déjà choisi : Entrée pour le reprendre. Les gestes de VerdierCAM ne sont
 
 **Deux écrans** (sous Linux) : quand plusieurs écrans sont branchés, Filmer les filme tous, sans
 demander. Par exemple, la 3D à côté de VerdierCAM sur le deuxième écran. À l'arrêt, le Monteur en fait une seule
-vidéo qui montre en entier **l'écran où est ta souris**. Un passage de moins de 2 secondes sur l'autre écran ne
-fait pas changer l'image. Si VerdierCAM ne note pas tes gestes, c'est l'écran où l'image bouge le plus qui est
-montré. Les vidéos de chaque écran sont gardées dans le dossier `écrans`, à côté de la prise. Coller les écrans
+vidéo qui montre en entier **l'écran où est ta souris**, même quand elle sort de VerdierCAM (le navigateur sur
+l'autre écran) : KDE la suit pendant la prise. Un passage de moins de 2 secondes sur l'autre écran ne
+fait pas changer l'image. Sans KDE, ce sont les gestes de VerdierCAM qui disent où est la souris. S'il ne les note pas non plus, c'est l'écran où
+l'image bouge le plus qui est montré. Les vidéos de chaque écran sont gardées dans le dossier `écrans`, à côté de la prise. Coller les écrans
 réencode la vidéo : sur une longue prise, l'attente dure quelques minutes avant que la prise arrive.
 
 Et dans le menu Fichier, **Enregistrement simple** : une vidéo vite faite, sans décompte ni préparation, toujours

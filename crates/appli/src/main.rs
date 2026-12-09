@@ -363,11 +363,16 @@ fn ranger_webcam(video: &Path, debut: f64, webcam: Result<(PathBuf, f64), String
 /// UN SEUL BOUTON FILMER, QUI DEVINE (07/12/2026, `docs/quinze-idees.md`, idée 3). La ligne à côté du bouton : ce
 /// qu'un clic va faire. `ouvert` : VerdierCAM déjà ouvert, et s'il note déjà ses gestes ; `ecrans` : les écrans
 /// branchés ; `trouve` : le Monteur sait où est VerdierCAM.
+///
+/// Sous Linux, depuis l'idée 16, c'est son écran entier qui est filmé (le navigateur passé devant se voit) ; sous
+/// Windows, toujours sa fenêtre.
+const CE_QUI_EST_FILME: &str = if cfg!(windows) { "sa fenêtre" } else { "son écran" };
+
 fn ligne_filmer(ouvert: Option<bool>, ecrans: usize, trouve: bool) -> String {
     let suite = if ecrans >= 2 { format!(" · {ecrans} écrans : la vidéo suivra ta souris") } else { String::new() };
     match ouvert {
-        Some(true) => format!("VerdierCAM ouvert : sa fenêtre, gestes notés{suite}"),
-        Some(false) => format!("VerdierCAM ouvert : sa fenêtre, on lui demande ses gestes{suite}"),
+        Some(true) => format!("VerdierCAM ouvert : {CE_QUI_EST_FILME}, gestes notés{suite}"),
+        Some(false) => format!("VerdierCAM ouvert : {CE_QUI_EST_FILME}, on lui demande ses gestes{suite}"),
         None if trouve => format!("VerdierCAM lancé et filmé{suite}"),
         None => "VerdierCAM introuvable : un clic demande où il est".into(),
     }
@@ -1278,7 +1283,10 @@ impl Monteur {
         if ecrans.len() >= 2 && self.capture.is_none() {
             let dossier = self.dossier.chemin.clone();
             match capture::Capture::lancer_ecrans(&dossier, &ecrans, true) {
-                Ok(c) => {
+                Ok(mut c) => {
+                    // La souris suivie par KWin, même hors de VerdierCAM (idée 16) ; le premier relevé vient du fil.
+                    #[cfg(target_os = "linux")]
+                    c.noter_la_place(None);
                     self.capture = Some(c);
                     self.capture_simple = false;
                     self.raccourci.get_or_insert_with(raccourci::lancer);
@@ -1293,22 +1301,30 @@ impl Monteur {
             }
             return;
         }
-        // UN SEUL ÉCRAN, SANS LA BOÎTE (07/12/2026, idée 2) : KWin dit où est la fenêtre de VerdierCAM, et l'enregistreur
-        // filme cette zone (l'écran entier si elle est en plein écran). Sans réponse de KWin, le portail, comme avant.
+        // UN SEUL ÉCRAN, SANS LA BOÎTE (07/12/2026, idée 2), ET EN ENTIER (08/12/2026, idée 16 : « parfois je dois passer
+        // sous le navigateur […] Mais du coup, ça se voit pas ») : KWin dit sur quel écran est VerdierCAM, l'enregistreur
+        // filme cet écran entier par son nom, et KWin note pendant la prise où sont sa fenêtre et la souris : ses gestes
+        // y seront décalés. VerdierCAM qui démarre à peine, sans fenêtre encore : l'écran de la souris ; les relevés
+        // trouveront sa fenêtre dès qu'elle paraît. Sans réponse de KWin, le portail, comme avant.
+        #[cfg(target_os = "linux")]
         if self.capture.is_none()
-            && let Some(place) = place_kwin::place_de_verdiercam()
+            && let Some(r) = place_kwin::releve()
+            && let Some(ecran) = r.ecran.clone().or_else(|| r.ecran_souris.clone()).or_else(|| ecrans.first().cloned())
         {
             let dossier = self.dossier.chemin.clone();
-            match capture::Capture::lancer_place(&dossier, &place, true) {
-                Ok(c) => {
+            match capture::Capture::lancer_ecrans(&dossier, std::slice::from_ref(&ecran), true) {
+                Ok(mut c) => {
+                    c.noter_la_place(Some(r));
                     self.capture = Some(c);
                     self.capture_simple = false;
                     self.raccourci.get_or_insert_with(raccourci::lancer);
                     self.lancer_webcam(&dossier);
-                    self.message = "On filme la fenêtre de VerdierCAM.".into();
+                    self.message = format!(
+                        "On filme l'écran de VerdierCAM ({ecran}) en entier : ce que tu montres à côté, le navigateur compris, sera dans la vidéo. Pense à « Ne pas déranger » : les notifications se verraient."
+                    );
                     return;
                 }
-                Err(e) => eprintln!("zone de VerdierCAM non filmée ({e}) : le portail prend le relais"),
+                Err(e) => eprintln!("écran de VerdierCAM non filmé ({e}) : le portail prend le relais"),
             }
         }
         self.lancer_capture_portail(false, Some(&chemin_jeton_verdiercam()));
@@ -3375,11 +3391,13 @@ exit 1
     /// UN SEUL BOUTON FILMER (idée 3) : la ligne dit le bon cas.
     #[test]
     fn la_ligne_de_filmer_dit_le_bon_cas() {
-        assert_eq!(ligne_filmer(Some(true), 1, true), "VerdierCAM ouvert : sa fenêtre, gestes notés");
-        assert_eq!(ligne_filmer(Some(false), 1, true), "VerdierCAM ouvert : sa fenêtre, on lui demande ses gestes");
+        let f = CE_QUI_EST_FILME;
+        assert_eq!(f, if cfg!(windows) { "sa fenêtre" } else { "son écran" });
+        assert_eq!(ligne_filmer(Some(true), 1, true), format!("VerdierCAM ouvert : {f}, gestes notés"));
+        assert_eq!(ligne_filmer(Some(false), 1, true), format!("VerdierCAM ouvert : {f}, on lui demande ses gestes"));
         assert_eq!(ligne_filmer(None, 1, true), "VerdierCAM lancé et filmé");
         assert_eq!(ligne_filmer(None, 2, true), "VerdierCAM lancé et filmé · 2 écrans : la vidéo suivra ta souris");
-        assert_eq!(ligne_filmer(Some(true), 2, true), "VerdierCAM ouvert : sa fenêtre, gestes notés · 2 écrans : la vidéo suivra ta souris");
+        assert_eq!(ligne_filmer(Some(true), 2, true), format!("VerdierCAM ouvert : {f}, gestes notés · 2 écrans : la vidéo suivra ta souris"));
         assert!(ligne_filmer(None, 1, false).starts_with("VerdierCAM introuvable"));
     }
 }

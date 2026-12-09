@@ -60,6 +60,10 @@ celui où l'image bouge le plus.
 Une fenêtre qu'on déplace d'un écran à l'autre pendant la prise, elle, est suivie : la ligne `ecran` donne le nom du
 nouvel écran.
 
+Depuis l'idée 16 de `quinze-idees.md` (08/12/2026), la bascule suit d'abord la souris que KWin relève toutes les
+demi-secondes (`place <prise>.jsonl`), même hors des fenêtres de VerdierCAM. Les lignes `ecran` du journal ne servent
+plus que sans KWin.
+
 ## À essayer chez Christophe
 
 Brancher le deuxième écran (aujourd'hui, seul DP-1 en 1920 × 1200 est allumé). Faire une prise de 2 minutes avec la 3D

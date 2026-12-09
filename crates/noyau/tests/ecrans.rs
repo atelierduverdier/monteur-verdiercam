@@ -72,7 +72,7 @@ fn la_video_suit_la_souris() {
         Source { nom: "HDMI-A-1".into(), chemin: bleu, largeur: 320, hauteur: 180, avance: 0.0 },
     ];
     let sortie = d.join(format!("{}.mp4", noyau::videos::nom_de_prise(instant)));
-    let plan = ecrans::assembler(&sources, Some(&j), 0.0, 8.0, &sortie).unwrap();
+    let plan = ecrans::assembler(&sources, Some(&j), 0.0, 8.0, &sortie, &[], instant).unwrap();
     // Les allers-retours rapides de 5 à 5,6 s ne font pas clignoter : la principale reprend à 5 s, une fois.
     assert_eq!(
         plan,
@@ -120,7 +120,7 @@ fn sans_journal_l_ecran_qui_bouge() {
         Source { nom: "DP-2".into(), chemin: bouge, largeur: 192, hauteur: 120, avance: 0.0 },
     ];
     let sortie = d.join("prise.mp4");
-    let plan = ecrans::assembler(&sources, None, 0.0, 8.0, &sortie).unwrap();
+    let plan = ecrans::assembler(&sources, None, 0.0, 8.0, &sortie, &[], 0.0).unwrap();
     assert_eq!(plan.len(), 2, "{plan:?}");
     assert_eq!(plan[1].ecran, 1);
     assert!((3.0..=4.0).contains(&plan[1].debut), "{plan:?}");

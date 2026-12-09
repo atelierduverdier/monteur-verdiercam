@@ -20,8 +20,9 @@ changer sous Linux : mêmes dossiers, même verrou que le Monteur 1, même dialo
 choix dans `monteur/verdiercam`. Ordre de recherche : `MONTEUR_VERDIERCAM`, ce choix, à côté du
 Monteur (`VerdierCAM.exe` ou `VerdierCAM.AppImage`), puis `~/VerdierCAM/programmes/` sous Linux.
 
-**Linux seulement, pour l'instant** : le nanoKONTROL2 (séquenceur d'ALSA) et Meta+F12 (portail
-GlobalShortcuts) ; ailleurs, ils se taisent sans erreur. Filmer passe encore par
+**Linux seulement, pour l'instant** : le nanoKONTROL2 (séquenceur d'ALSA), Meta+F12 (portail
+GlobalShortcuts), et l'écran entier de VerdierCAM avec la place de sa fenêtre relevée par KWin pendant la prise
+(`place_kwin.rs`, idée 16 de `quinze-idees.md` ; sous Windows, c'est encore sa fenêtre qui est filmée) ; ailleurs, ils se taisent sans erreur. Filmer passe encore par
 `gpu-screen-recorder` et ses signaux : c'est le lot 3. Sous Windows, la version optimisée n'ouvre
 pas de console (`windows_subsystem`) ; les plantages vont dans `monteur2-plantages.log`.
 

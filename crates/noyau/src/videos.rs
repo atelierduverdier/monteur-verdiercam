@@ -117,6 +117,14 @@ pub fn fichiers_lies(video: &Path) -> Vec<PathBuf> {
             fichiers.push(f);
         }
     }
+    // Les journaux traduits et les relevés de KWin d'une prise de l'écran entier (idée 16) : sans eux, rangée dans un
+    // projet, elle retrouverait le journal brut, et ses zooms tomberaient à côté.
+    use crate::ecrans;
+    for f in [ecrans::chemin_journal_traduit(video), ecrans::chemin_journal_ecran_entier(video), ecrans::chemin_place(video)] {
+        if f.exists() && !fichiers.contains(&f) {
+            fichiers.push(f);
+        }
+    }
     fichiers
 }
 
@@ -558,6 +566,22 @@ pub fn nom_de_prise(instant: f64) -> String {
 #[cfg(test)]
 mod tests_capture {
     use super::*;
+
+    /// L'ÉCRAN ENTIER (idée 16) : les relevés de KWin et le journal traduit partent avec leur prise.
+    #[test]
+    fn les_releves_suivent_leur_prise() {
+        let dossier = std::env::temp_dir().join(format!("monteur-releves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let prise = dossier.join("2026-12-08 10-00-00.mp4");
+        let lies = ["place 2026-12-08 10-00-00.jsonl", "gestes 2026-12-08 10-00-00 écran entier.jsonl"].map(|n| dossier.join(n));
+        for f in std::iter::once(&prise).chain(&lies) {
+            std::fs::write(f, b"").unwrap();
+        }
+        let trouves = fichiers_lies(&prise);
+        let _ = std::fs::remove_dir_all(&dossier);
+        assert!(lies.iter().all(|f| trouves.contains(f)), "{trouves:?}");
+    }
 
     /// Un réel rendu n'est pas une prise : il porte le nom de la sienne, et part avec elle.
     #[test]

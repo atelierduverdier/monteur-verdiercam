@@ -9,6 +9,11 @@
 //!
 //! Le journal est ensuite TRADUIT dans le repère de cette vidéo (`traduire_journal`) et posé à côté d'elle : l'analyse
 //! des gestes (zooms, étiquettes, temps morts) le lit comme celui d'une prise d'un seul écran, sans rien savoir des deux.
+//!
+//! L'ÉCRAN ENTIER (08/12/2026, `docs/quinze-idees.md`, idée 16) : avec un seul écran aussi, Filmer VerdierCAM filme
+//! l'écran entier où il est, pour que le navigateur ouvert à côté se voie. KWin dit, toutes les demi-secondes, où sont
+//! sa fenêtre et la souris (`Releve`, noté dans `place <prise>.jsonl`) : la traduction décale les gestes de la place de
+//! la fenêtre à leur instant, et avec deux écrans la vidéo suit la souris même hors de VerdierCAM.
 
 use std::path::{Path, PathBuf};
 
@@ -227,14 +232,22 @@ pub fn commande_coller(liste: &Path, son: &Path, sortie: &Path) -> Vec<String> {
 /// de la vidéo ; un geste se garde quand l'écran de sa fenêtre est montré à cet instant, ses coordonnées ramenées là où
 /// cet écran se pose (la fenêtre en haut à gauche de son écran, comme pour une prise d'un seul écran) ; un geste fait
 /// sur l'écran qu'on ne voit pas s'en va. Les touches, les ateliers et la fin restent : ils ne montrent aucun endroit.
-pub fn traduire_journal(journal: &Journal, decalage: f64, plan: &[Morceau], sources: &[Source]) -> String {
+///
+/// Avec les relevés de KWin (idée 16), un geste de la fenêtre principale est décalé de la place qu'elle avait à son
+/// instant dans l'image de son écran, et cet écran est celui que KWin a vu : les zooms restent justes quand la fenêtre
+/// n'est pas agrandie, ou qu'elle bouge pendant la prise. Sans relevé, elle est en haut à gauche de son écran.
+pub fn traduire_journal(journal: &Journal, decalage: f64, plan: &[Morceau], sources: &[Source], releves: &[Releve]) -> String {
     let (sortie_l, sortie_h) = taille_sortie(sources);
     let (sl, sh) = (sortie_l as f64, sortie_h as f64);
     let mut entete = journal.entete.clone();
     entete.insert("fenetre".into(), json!({"l": sl, "h": sh, "l_px": sl, "h_px": sh}));
     entete.insert("echelle".into(), json!(1.0));
     entete.insert("position".into(), Value::Null);
-    entete.insert("deux_ecrans".into(), json!(sources.iter().map(|s| s.nom.clone()).collect::<Vec<_>>()));
+    if sources.len() >= 2 {
+        entete.insert("deux_ecrans".into(), json!(sources.iter().map(|s| s.nom.clone()).collect::<Vec<_>>()));
+    } else {
+        entete.insert("ecran_entier".into(), json!(sources.first().map(|s| s.nom.clone())));
+    }
     let mut lignes = vec![Value::Object(entete).to_string()];
     // L'écran de chaque fenêtre, tenu à jour au fil des lignes `ecran`.
     let mut ecran_de: Vec<(String, usize)> = Vec::new();
@@ -264,13 +277,18 @@ pub fn traduire_journal(journal: &Journal, decalage: f64, plan: &[Morceau], sour
             continue;
         };
         let fenetre = fenetre_de(e);
+        // La place de la fenêtre principale à cet instant, d'après KWin (heure murale du geste).
+        let releve = (fenetre == PRINCIPALE).then(|| releve_a(releves, journal.debut + t / 1000.0)).flatten();
+        let vu_par_kwin = releve.and_then(|r| r.ecran.as_ref()).and_then(|nom| sources.iter().position(|s| &s.nom == nom));
         // Une fenêtre dont l'écran n'est pas encore connu est sur le premier.
-        let son_ecran = ecran_de.iter().find(|(f, _)| *f == fenetre).map_or(0, |e| e.1);
+        let son_ecran = vu_par_kwin.or_else(|| ecran_de.iter().find(|(f, _)| *f == fenetre).map(|e| e.1)).unwrap_or(0);
         if son_ecran != montre {
             continue;
         }
+        let (cx, cy) = releve.and_then(Releve::coin_dans_l_ecran).unwrap_or((0.0, 0.0));
         let s = &sources[montre];
         let (ox, oy, k) = cadre_dans_sortie(s.largeur as f64, s.hauteur as f64, sl, sh);
+        let (ox, oy) = (ox + cx * k, oy + cy * k);
         let mut traduit = e.clone();
         for (nom, o) in [("x", ox), ("y", oy)] {
             if let Some(v) = nombre(e, nom) {
@@ -295,6 +313,18 @@ pub fn traduire_journal(journal: &Journal, decalage: f64, plan: &[Morceau], sour
 pub fn chemin_journal_traduit(video: &Path) -> PathBuf {
     let nom = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     video.with_file_name(format!("gestes {nom} deux écrans.jsonl"))
+}
+
+/// Le journal traduit d'une prise d'un seul écran filmé en entier (idée 16), à côté d'elle.
+pub fn chemin_journal_ecran_entier(video: &Path) -> PathBuf {
+    let nom = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    video.with_file_name(format!("gestes {nom} écran entier.jsonl"))
+}
+
+/// Le journal d'une prise d'un seul écran filmé en entier, dans le repère de cet écran : les gestes décalés de la place
+/// de la fenêtre (`traduire_journal`).
+pub fn traduire_ecran_entier(journal: &Journal, decalage: f64, source: &Source, duree: f64, releves: &[Releve]) -> String {
+    traduire_journal(journal, decalage, &[Morceau { debut: 0.0, fin: duree.max(0.0), ecran: 0 }], std::slice::from_ref(source), releves)
 }
 
 fn lancer(cmd: &[String]) -> Result<Vec<u8>, String> {
@@ -328,13 +358,14 @@ fn mouvements(sources: &[Source]) -> Vec<Vec<f64>> {
 
 /// Colle la vidéo qui suit la souris dans `sortie`, le son pris à `sources[0]` ; avec un journal, pose à côté d'elle
 /// sa traduction (`chemin_journal_traduit`). `decalage` : ce qu'il faut ajouter aux instants du journal pour tomber
-/// sur la prise. Rend le plan suivi.
-pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, duree: f64, sortie: &Path) -> Result<Vec<Morceau>, String> {
+/// sur la prise. `releves` : ceux de KWin pendant la prise (idée 16), `instant` étant l'heure murale de son début ; la
+/// souris qu'ils ont vue décide d'abord, puis le journal, puis le mouvement de l'image. Rend le plan suivi.
+pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, duree: f64, sortie: &Path, releves: &[Releve], instant: f64) -> Result<Vec<Morceau>, String> {
     if sources.is_empty() || duree <= 0.0 {
         return Err("rien à assembler".into());
     }
-    let plan = journal
-        .and_then(|j| plan_du_journal(&passages(j), decalage, sources, duree))
+    let plan = plan_de_la_souris(releves, instant, sources, duree)
+        .or_else(|| journal.and_then(|j| plan_du_journal(&passages(j), decalage, sources, duree)))
         .unwrap_or_else(|| plan_du_mouvement(&mouvements(sources), duree));
     let (l, h) = taille_sortie(sources);
     let travail = sortie.with_extension("morceaux");
@@ -351,7 +382,7 @@ pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, d
         lancer(&commande_coller(&liste, &sources[0].chemin, sortie))?;
         if let Some(j) = journal {
             let traduit = chemin_journal_traduit(sortie);
-            std::fs::write(&traduit, traduire_journal(j, decalage, &plan, sources)).map_err(|e| format!("{} : {e}", traduit.display()))?;
+            std::fs::write(&traduit, traduire_journal(j, decalage, &plan, sources, releves)).map_err(|e| format!("{} : {e}", traduit.display()))?;
         }
         Ok(())
     })();
@@ -359,69 +390,111 @@ pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, d
     resultat.map(|()| plan)
 }
 
-/// LA PLACE DE LA FENÊTRE DE VERDIERCAM (07/12/2026, `docs/quinze-idees.md`, idée 2 : « plus jamais la boîte de KDE »).
-/// KWin la donne (un petit script, `appli/src/place_kwin.rs`) en une ligne : `x y largeur hauteur plein écran échelle`,
-/// en points du bureau ; l'enregistreur filme alors cette zone de l'écran, sans portail.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlaceFenetre {
-    pub x: f64,
-    pub y: f64,
-    pub largeur: f64,
-    pub hauteur: f64,
-    /// En plein écran, on filme l'écran entier.
+/// L'ÉCRAN ENTIER, ET LA PLACE DE LA FENÊTRE NOTÉE (08/12/2026, `docs/quinze-idees.md`, idée 16, étape Q ; Christophe :
+/// « parfois je dois passer sous le navigateur […] Mais du coup, ça se voit pas »). Filmer VerdierCAM filme l'écran
+/// entier où il est ; pendant la prise, toutes les demi-secondes, KWin dit où sont sa fenêtre et la souris. Chaque
+/// relevé est une ligne de `place <prise>.jsonl`, à côté de la prise.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Releve {
+    /// Heure murale (s depuis 1970).
+    pub heure: f64,
+    /// La zone cliente de la fenêtre principale de VerdierCAM, en points du bureau (x, y, largeur, hauteur) ; `None` :
+    /// pas trouvée.
+    pub fenetre: Option<[f64; 4]>,
     pub plein: bool,
-    /// Le nom de l'écran (`DP-1`), tel que l'enregistreur le connaît.
-    pub ecran: String,
-    /// Pixels par point de cet écran.
+    /// L'écran de la fenêtre : son nom, sa place en points du bureau, ses pixels par point.
+    pub ecran: Option<String>,
+    pub ecran_rect: Option<[f64; 4]>,
     pub echelle: f64,
+    /// La souris, en points du bureau, et l'écran où elle est.
+    pub souris: Option<[f64; 2]>,
+    pub ecran_souris: Option<String>,
 }
 
-/// Lit la ligne du script de KWin ; `None` si elle est illisible ou la fenêtre vide.
-pub fn lire_place(texte: &str) -> Option<PlaceFenetre> {
-    let m: Vec<&str> = texte.split_whitespace().collect();
-    let [x, y, l, h, plein, ecran, echelle] = m.as_slice() else { return None };
-    let n = |t: &str| t.parse::<f64>().ok().filter(|v| v.is_finite());
-    let place = PlaceFenetre {
-        x: n(x)?,
-        y: n(y)?,
-        largeur: n(l)?,
-        hauteur: n(h)?,
-        plein: *plein == "1",
-        ecran: (*ecran).to_string(),
-        echelle: n(echelle).filter(|e| *e > 0.0).unwrap_or(1.0),
-    };
-    (place.largeur >= 16.0 && place.hauteur >= 16.0).then_some(place)
+fn quatre(v: Option<&Value>) -> Option<[f64; 4]> {
+    let a = v?.as_array()?;
+    let n: Vec<f64> = a.iter().map(Value::as_f64).collect::<Option<_>>()?;
+    let [x, y, l, h] = n.as_slice() else { return None };
+    [*x, *y, *l, *h].iter().all(|v| v.is_finite()).then_some([*x, *y, *l, *h])
 }
 
-/// Ce que l'enregistreur filme : `("region", Some("LxH+X+Y"))` pour la fenêtre, en pixels réels et en tailles paires
-/// (le codeur les veut ainsi) ; `(écran, None)` en plein écran.
-pub fn cible_enregistreur(p: &PlaceFenetre) -> (String, Option<String>) {
-    if p.plein {
-        return (p.ecran.clone(), None);
+impl Releve {
+    /// Un relevé lu en JSON (la réponse du script de KWin, ou une ligne du fichier `place`). `heure` : celle du
+    /// relevé quand la ligne ne la porte pas.
+    pub fn lire(texte: &str, heure: f64) -> Option<Self> {
+        let Ok(Value::Object(o)) = serde_json::from_str::<Value>(texte) else { return None };
+        let chaine = |nom: &str| o.get(nom).and_then(Value::as_str).filter(|s| !s.is_empty() && *s != "-").map(str::to_string);
+        let souris = o.get("souris").and_then(Value::as_array).and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?]));
+        Some(Self {
+            heure: o.get("heure").and_then(Value::as_f64).unwrap_or(heure),
+            fenetre: quatre(o.get("fenetre")).filter(|f| f[2] >= 16.0 && f[3] >= 16.0),
+            plein: o.get("plein").and_then(Value::as_bool).unwrap_or(false),
+            ecran: chaine("ecran"),
+            ecran_rect: quatre(o.get("ecran_rect")),
+            echelle: o.get("echelle").and_then(Value::as_f64).filter(|e| e.is_finite() && *e > 0.0).unwrap_or(1.0),
+            souris,
+            ecran_souris: chaine("ecran_souris"),
+        })
     }
-    let px = |v: f64| (v * p.echelle).round() as i64;
-    let paire = |v: f64| (px(v) / 2 * 2).max(2);
-    ("region".into(), Some(format!("{}x{}+{}+{}", paire(p.largeur), paire(p.hauteur), px(p.x), px(p.y))))
+
+    /// La ligne du fichier `place`.
+    pub fn ligne(&self) -> String {
+        json!({
+            "heure": self.heure,
+            "fenetre": self.fenetre,
+            "plein": self.plein,
+            "ecran": self.ecran,
+            "ecran_rect": self.ecran_rect,
+            "echelle": self.echelle,
+            "souris": self.souris,
+            "ecran_souris": self.ecran_souris,
+        })
+        .to_string()
+    }
+
+    /// Où le coin de la zone cliente de la fenêtre tombe dans l'image de son écran, en pixels.
+    pub fn coin_dans_l_ecran(&self) -> Option<(f64, f64)> {
+        let (f, e) = (self.fenetre?, self.ecran_rect?);
+        Some(((f[0] - e[0]) * self.echelle, (f[1] - e[1]) * self.echelle))
+    }
+}
+
+/// Les relevés d'un fichier `place`, dans l'ordre du temps ; une ligne abîmée est sautée.
+pub fn lire_releves(texte: &str) -> Vec<Releve> {
+    let mut r: Vec<Releve> = texte.lines().filter_map(|l| Releve::lire(l, f64::NAN)).filter(|r| r.heure.is_finite()).collect();
+    r.sort_by(|a, b| a.heure.total_cmp(&b.heure));
+    r
+}
+
+/// Le relevé en cours à l'heure `heure` : le dernier fait avant, sinon le premier.
+fn releve_a(releves: &[Releve], heure: f64) -> Option<&Releve> {
+    let i = releves.partition_point(|r| r.heure <= heure);
+    releves.get(i.saturating_sub(1))
+}
+
+/// Le fichier des relevés d'une prise, à côté d'elle.
+pub fn chemin_place(video: &Path) -> PathBuf {
+    let nom = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    video.with_file_name(format!("place {nom}.jsonl"))
+}
+
+/// Le plan d'après la souris que KWin a vue, même hors de VerdierCAM. `instant` : l'heure murale de la prise à 0.
+/// `None` quand aucun relevé ne dit l'écran de la souris, ou qu'il nomme un écran qui n'a pas été filmé.
+pub fn plan_de_la_souris(releves: &[Releve], instant: f64, sources: &[Source], duree: f64) -> Option<Vec<Morceau>> {
+    let mut bascules: Vec<(f64, usize)> = Vec::new();
+    for r in releves {
+        let Some(nom) = &r.ecran_souris else { continue };
+        let i = sources.iter().position(|s| &s.nom == nom)?;
+        if bascules.last().is_none_or(|b| b.1 != i) {
+            bascules.push((r.heure - instant, i));
+        }
+    }
+    (!bascules.is_empty()).then(|| depuis_bascules(&bascules, duree))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn la_place_de_la_fenetre_devient_une_zone() {
-        let p = lire_place("10 40 1910 1130 0 DP-1 1").unwrap();
-        assert_eq!(cible_enregistreur(&p), ("region".into(), Some("1910x1130+10+40".into())));
-        // Une taille impaire devient paire ; à 150 %, les points deviennent des pixels.
-        let p = lire_place("0 0 1001 667 0 DP-2 1.5").unwrap();
-        assert_eq!(cible_enregistreur(&p), ("region".into(), Some("1502x1000+0+0".into())));
-        // Plein écran : l'écran entier, par son nom.
-        assert_eq!(cible_enregistreur(&lire_place("0 0 1920 1200 1 DP-1 1").unwrap()), ("DP-1".into(), None));
-        // Illisible, ou une fenêtre vide : rien.
-        assert_eq!(lire_place(""), None);
-        assert_eq!(lire_place("0 0 0 0 0 DP-1 1"), None);
-        assert_eq!(lire_place("a b c d 0 DP-1 1"), None);
-    }
 
     fn m(debut: f64, fin: f64, ecran: usize) -> Morceau {
         Morceau { debut, fin, ecran }
@@ -497,7 +570,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dossier);
         let sources = [source("DP-1", 1920, 1200), source("HDMI-A-1", 1920, 1080)];
         let plan = vec![m(0.0, 4.0, 0), m(4.0, 10.0, 1)];
-        let texte = traduire_journal(&j, 0.0, &plan, &sources);
+        let texte = traduire_journal(&j, 0.0, &plan, &sources, &[]);
         let l: Vec<Map<String, Value>> = texte.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(l[0]["fenetre"]["l_px"], json!(1920.0));
         assert_eq!(l[0]["fenetre"]["h_px"], json!(1200.0));
@@ -511,5 +584,82 @@ mod tests {
         // La touche reste ; la souris dans la principale, écran caché à 5,2 s, s'en va ; la taille aussi.
         assert!(l.iter().any(|e| e["type"] == "touche"));
         assert!(!l.iter().any(|e| e["type"] == "souris" || e["type"] == "taille"));
+    }
+
+    /// Un journal fabriqué : débuté à l'heure murale `debut`, les lignes en JSON.
+    fn journal(debut: f64, lignes: &[&str]) -> Journal {
+        let mut entete = Map::new();
+        entete.insert("type".into(), json!("entete"));
+        entete.insert("debut_ms".into(), json!(debut * 1000.0));
+        entete.insert("fenetre".into(), json!({"l": 1000, "h": 700, "l_px": 1000, "h_px": 700}));
+        let evenements = lignes.iter().map(|l| serde_json::from_str::<Map<String, Value>>(l).unwrap()).collect();
+        Journal { chemin: PathBuf::from("gestes essai.jsonl"), entete, evenements, debut }
+    }
+
+    fn releve(heure: f64, texte: &str) -> Releve {
+        Releve::lire(texte, heure).unwrap()
+    }
+
+    /// L'ÉCRAN ENTIER (idée 16) : la fenêtre de VerdierCAM, pas agrandie, bouge pendant la prise ; ses gestes tombent là
+    /// où elle était à leur instant, dans l'image de l'écran entier. À 150 %, les points de KWin deviennent des pixels ;
+    /// un écran posé à droite d'un autre se compte depuis son propre coin.
+    #[test]
+    fn les_gestes_suivent_la_place_de_la_fenetre() {
+        let j = journal(
+            1000.0,
+            &[
+                r#"{"t":1000,"type":"clic","bouton":"gauche","x":10,"y":20,"rect":[0,0,40,30]}"#,
+                r#"{"t":6000,"type":"clic","bouton":"gauche","x":10,"y":20}"#,
+                r#"{"t":6500,"type":"touche","touche":"Ctrl+S"}"#,
+            ],
+        );
+        let releves = vec![
+            releve(1000.5, r#"{"fenetre":[0,0,1000,700],"ecran":"DP-1","ecran_rect":[0,0,1920,1080],"echelle":1}"#),
+            releve(1005.0, r#"{"fenetre":[300,200,1000,700],"ecran":"DP-1","ecran_rect":[0,0,1920,1080],"echelle":1}"#),
+        ];
+        let ecran = source("DP-1", 1920, 1080);
+        let lignes = |texte: String| -> Vec<Map<String, Value>> { texte.lines().map(|l| serde_json::from_str(l).unwrap()).collect() };
+        let l = lignes(traduire_ecran_entier(&j, 0.0, &ecran, 10.0, &releves));
+        assert_eq!(l[0]["fenetre"]["l_px"], json!(1920.0), "l'entête dit l'écran entier");
+        let clics: Vec<_> = l.iter().filter(|e| e["type"] == "clic").collect();
+        // À 1 s, la fenêtre est en haut à gauche : tel quel. Le premier relevé, fait juste après, vaut aussi avant lui.
+        assert_eq!((clics[0]["x"].as_f64(), clics[0]["y"].as_f64()), (Some(10.0), Some(20.0)));
+        assert_eq!(clics[0]["rect"], json!([0.0, 0.0, 40.0, 30.0]));
+        // À 6 s, elle a été déplacée de (300, 200) : le clic suit.
+        assert_eq!((clics[1]["x"].as_f64(), clics[1]["y"].as_f64()), (Some(310.0), Some(220.0)));
+        assert!(l.iter().any(|e| e["type"] == "touche"), "la touche reste");
+
+        // L'écran de droite, à 150 % : la fenêtre à (2020, 100) en points du bureau, l'écran à (1920, 0).
+        let releves = vec![releve(1000.0, r#"{"fenetre":[2020,100,800,600],"ecran":"DP-2","ecran_rect":[1920,0,1280,720],"echelle":1.5}"#)];
+        let l = lignes(traduire_ecran_entier(&j, 0.0, &source("DP-2", 1920, 1080), 10.0, &releves));
+        let clic = l.iter().find(|e| e["type"] == "clic").unwrap();
+        assert_eq!((clic["x"].as_f64(), clic["y"].as_f64()), (Some(160.0), Some(170.0)));
+    }
+
+    /// Avec deux écrans, la vidéo suit la souris que KWin a vue, même quand elle sort de VerdierCAM (le navigateur sur
+    /// l'autre écran) ; un écart de moins de `TENUE` ne fait pas basculer. Un écran que l'enregistreur n'a pas filmé : on
+    /// laisse le journal décider.
+    #[test]
+    fn la_souris_fait_basculer_hors_de_verdiercam() {
+        let sources = [source("DP-1", 1920, 1080), source("DP-2", 1920, 1080)];
+        let s = |heure: f64, ecran: &str| releve(heure, &format!(r#"{{"souris":[0,0],"ecran_souris":"{ecran}"}}"#));
+        let releves = vec![s(99.0, "DP-1"), s(100.5, "DP-1"), s(103.0, "DP-2"), s(103.5, "DP-2"), s(106.0, "DP-1"), s(106.5, "DP-2"), s(107.0, "DP-2")];
+        assert_eq!(plan_de_la_souris(&releves, 100.0, &sources, 10.0), Some(vec![m(0.0, 3.0, 0), m(3.0, 10.0, 1)]));
+        assert_eq!(plan_de_la_souris(&[s(101.0, "HDMI-A-1")], 100.0, &sources, 10.0), None);
+        assert_eq!(plan_de_la_souris(&[releve(101.0, r#"{"fenetre":[0,0,800,600]}"#)], 100.0, &sources, 10.0), None);
+    }
+
+    /// Le fichier `place` : une ligne par relevé, relue telle quelle ; une ligne abîmée (le Monteur arrêté au milieu
+    /// d'une écriture) est sautée, l'ordre du temps rétabli.
+    #[test]
+    fn les_releves_s_ecrivent_et_se_relisent() {
+        let r = releve(12.5, r#"{"fenetre":[10,20,800,600],"plein":false,"ecran":"DP-1","ecran_rect":[0,0,1920,1080],"echelle":1.25,"souris":[5,6],"ecran_souris":"DP-1"}"#);
+        let autre = Releve { heure: 11.0, fenetre: None, ..r.clone() };
+        let texte = format!("{}\n{{\"heure\":13,\"fen\n{}\n", r.ligne(), autre.ligne());
+        assert_eq!(lire_releves(&texte), vec![autre, r.clone()]);
+        assert_eq!(r.coin_dans_l_ecran(), Some((12.5, 25.0)));
+        assert_eq!(chemin_place(Path::new("/x/2026-12-08 10-00-00.mp4")), PathBuf::from("/x/place 2026-12-08 10-00-00.jsonl"));
+        // Une fenêtre de moins de 16 points (réduite) ne compte pas.
+        assert_eq!(releve(0.0, r#"{"fenetre":[0,0,4,4]}"#).fenetre, None);
     }
 }

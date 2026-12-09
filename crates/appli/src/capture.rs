@@ -11,6 +11,11 @@
 //! DEUX ÉCRANS (07/12/2026, `docs/deux-ecrans.md`) : Filmer VerdierCAM, quand plusieurs écrans sont branchés, filme
 //! chacun à part, par son nom (`-w DP-1`), sans la boîte du portail ; le son va avec le premier. À l'arrêt, une seule
 //! vidéo se colle, qui suit la souris (`noyau::ecrans`), et les écrans bruts sont rangés dans `écrans/`.
+//!
+//! L'ÉCRAN ENTIER (08/12/2026, `docs/quinze-idees.md`, idée 16) : avec un seul écran aussi, l'écran entier, par son nom.
+//! Pendant la prise, KWin dit toutes les demi-secondes où sont la fenêtre de VerdierCAM et la souris
+//! (`place_kwin::SuiviPlace`) ; ces relevés sont rangés à côté de la prise (`place <prise>.jsonl`), et le journal des
+//! gestes y est traduit dans le repère de l'écran (`gestes <prise> écran entier.jsonl`).
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -19,6 +24,21 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+#[cfg(target_os = "linux")]
+use crate::place_kwin::SuiviPlace;
+
+/// Ailleurs que sous Linux, pas de KWin : rien ne se relève.
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
+struct SuiviPlace {
+    fichier: PathBuf,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl SuiviPlace {
+    fn arreter(&mut self) {}
+}
 
 /// Le décompte avant la première image gardée.
 const DECOMPTE: f64 = 3.0;
@@ -50,6 +70,8 @@ pub struct Capture {
     /// Le nom du premier écran quand on en filme plusieurs, et les enregistreurs des autres.
     premier: Option<String>,
     autres: Vec<Autre>,
+    /// Les relevés de KWin pendant la prise (idée 16).
+    suivi: Option<SuiviPlace>,
 }
 
 /// Un écran filmé en plus du premier : sans son, collé à l'arrêt.
@@ -85,16 +107,6 @@ fn commande_enregistreur(w: &str, son: bool) -> Command {
         commande.args(["-ac", "aac", "-ab", "192", "-a", "default_output", "-a", "default_input"]);
     }
     commande.args(["-write-first-frame-ts", "yes"]);
-    commande
-}
-
-/// L'enregistreur pour la fenêtre de VerdierCAM à sa place (idée 2) : sa zone, ou l'écran entier en plein écran.
-fn commande_place(place: &noyau::ecrans::PlaceFenetre) -> Command {
-    let (cible, zone) = noyau::ecrans::cible_enregistreur(place);
-    let mut commande = commande_enregistreur(&cible, true);
-    if let Some(z) = zone {
-        commande.args(["-region", &z]);
-    }
     commande
 }
 
@@ -171,11 +183,13 @@ impl Capture {
         Ok(capture)
     }
 
-    /// UN SEUL ÉCRAN, SANS LA BOÎTE (07/12/2026, `docs/quinze-idees.md`, idée 2) : la fenêtre de VerdierCAM filmée à sa
-    /// place, donnée par KWin (`place_kwin.rs`) ; l'écran entier si elle est en plein écran. Une seule vidéo, comme le
-    /// portail en donnait une : rien à coller à l'arrêt.
-    pub fn lancer_place(dossier: &Path, place: &noyau::ecrans::PlaceFenetre, avec_decompte: bool) -> Result<Self, String> {
-        Self::demarrer(dossier, commande_place(place), avec_decompte)
+    /// LA PLACE NOTÉE PENDANT LA PRISE (idée 16) : KWin dit toutes les demi-secondes où sont la fenêtre de VerdierCAM
+    /// et la souris ; `premier` est le relevé du clic.
+    #[cfg(target_os = "linux")]
+    pub fn noter_la_place(&mut self, premier: Option<noyau::ecrans::Releve>) {
+        let mut nom = self.partiel.as_os_str().to_os_string();
+        nom.push(".place.jsonl");
+        self.suivi = Some(SuiviPlace::lancer(PathBuf::from(nom), premier));
     }
 
     fn demarrer(dossier: &Path, mut commande: Command, avec_decompte: bool) -> Result<Self, String> {
@@ -202,7 +216,7 @@ impl Capture {
                 }
             });
         }
-        Ok(Self { enfant, partiel, dossier: dossier.to_path_buf(), micro: media::sons::Micro::lancer(SEUIL_MUET), decompte: None, decale: 0.0, avec_decompte, debut: None, lancee: Instant::now(), duree: None, stoppee: false, arret: None, relances: 0, fini: false, derniere_ligne, travail: None, premier: None, autres: Vec::new() })
+        Ok(Self { enfant, partiel, dossier: dossier.to_path_buf(), micro: media::sons::Micro::lancer(SEUIL_MUET), decompte: None, decale: 0.0, avec_decompte, debut: None, lancee: Instant::now(), duree: None, stoppee: false, arret: None, relances: 0, fini: false, derniere_ligne, travail: None, premier: None, autres: Vec::new(), suivi: None })
     }
 
     /// Le même signal à tous les enregistreurs.
@@ -323,10 +337,11 @@ impl Capture {
         }
         let (partiel, dossier, stoppee, reussi, decale) = (self.partiel.clone(), self.dossier.clone(), self.stoppee, etat.success(), self.decale);
         let ligne = self.derniere_ligne.lock().map(|l| l.clone()).unwrap_or_default();
-        let (premier, autres) = (self.premier.clone(), std::mem::take(&mut self.autres));
+        let (premier, autres, suivi) = (self.premier.clone(), std::mem::take(&mut self.autres), self.suivi.take());
         let (envoi, recu) = mpsc::channel();
         let fil = std::thread::spawn(move || {
-            let _ = envoi.send(conclure(&partiel, &dossier, stoppee, reussi, decale, &ligne, premier, autres));
+            let place = arreter_le_suivi(suivi);
+            let _ = envoi.send(conclure(&partiel, &dossier, stoppee, reussi, decale, &ligne, premier, autres, place));
         });
         self.travail = Some((recu, fil));
         None
@@ -363,7 +378,7 @@ fn sonder(video: &Path) -> Option<noyau::videos::Infos> {
 
 /// La prise de plusieurs écrans : les écrans bruts vont dans `écrans/`, à côté, et `cible` devient la vidéo qui suit la
 /// souris, le journal de VerdierCAM traduit posé à côté d'elle. Un seul écran utilisable : il reste la prise.
-fn coller_les_ecrans(cible: &Path, instant: f64, decale: f64, premier: &str, autres: Vec<(String, PathBuf, Option<f64>)>) -> Result<(), String> {
+fn coller_les_ecrans(cible: &Path, instant: f64, decale: f64, premier: &str, autres: Vec<(String, PathBuf, Option<f64>)>, releves: &[noyau::ecrans::Releve]) -> Result<(), String> {
     use noyau::ecrans::{self, Source};
     let nom = cible.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let rangement = cible.with_file_name("écrans");
@@ -395,11 +410,42 @@ fn coller_les_ecrans(cible: &Path, instant: f64, decale: f64, premier: &str, aut
     }
     let journal = noyau::journal::trouver_journal(cible, infos.duree, &[noyau::systeme::donnees().join("gestes")]);
     let decalage = journal.as_ref().map_or(0.0, |j| j.debut - instant);
-    ecrans::assembler(&sources, journal.as_ref(), decalage, infos.duree, cible).map(|_| ()).map_err(remettre)
+    ecrans::assembler(&sources, journal.as_ref(), decalage, infos.duree, cible, releves, instant).map(|_| ()).map_err(remettre)
+}
+
+/// Le suivi arrêté, son fichier complet ; `None` sans suivi.
+fn arreter_le_suivi(suivi: Option<SuiviPlace>) -> Option<PathBuf> {
+    let mut s = suivi?;
+    s.arreter();
+    Some(s.fichier.clone())
+}
+
+/// UN SEUL ÉCRAN FILMÉ EN ENTIER (idée 16) : le journal de VerdierCAM traduit dans le repère de cet écran, les gestes
+/// décalés de la place de sa fenêtre, posé à côté de la prise ; l'analyse le trouve avant le journal brut.
+fn poser_le_journal_ecran_entier(cible: &Path, instant: f64, ecran: &str, releves: &[noyau::ecrans::Releve]) -> Result<(), String> {
+    use noyau::ecrans::{self, Source};
+    let infos = sonder(cible).ok_or_else(|| format!("{} illisible", cible.display()))?;
+    let Some(journal) = noyau::journal::trouver_journal(cible, infos.duree, &[noyau::systeme::donnees().join("gestes")]) else {
+        return Ok(()); // pas de journal, rien à traduire
+    };
+    let source = Source { nom: ecran.into(), chemin: cible.to_path_buf(), largeur: infos.largeur as u32, hauteur: infos.hauteur as u32, avance: 0.0 };
+    let traduit = ecrans::chemin_journal_ecran_entier(cible);
+    let texte = ecrans::traduire_ecran_entier(&journal, journal.debut - instant, &source, infos.duree, releves);
+    std::fs::write(&traduit, texte).map_err(|e| format!("{} : {e}", traduit.display()))
+}
+
+/// Les relevés de la prise rangés à côté d'elle (`place <prise>.jsonl`) ; un fichier vide s'en va.
+fn ranger_les_releves(place: Option<PathBuf>, cible: &Path) -> Vec<noyau::ecrans::Releve> {
+    let Some(f) = place else { return Vec::new() };
+    let releves = noyau::ecrans::lire_releves(&std::fs::read_to_string(&f).unwrap_or_default());
+    if releves.is_empty() || std::fs::rename(&f, noyau::ecrans::chemin_place(cible)).is_err() {
+        let _ = std::fs::remove_file(&f);
+    }
+    releves
 }
 
 #[allow(clippy::too_many_arguments)]
-fn conclure(partiel: &Path, dossier: &Path, stoppee: bool, reussi: bool, decale: f64, ligne: &str, premier: Option<String>, autres: Vec<Autre>) -> Fin {
+fn conclure(partiel: &Path, dossier: &Path, stoppee: bool, reussi: bool, decale: f64, ligne: &str, premier: Option<String>, autres: Vec<Autre>, place: Option<PathBuf>) -> Fin {
     let autres = attendre_les_autres(autres);
     let ts = horodatage_du(partiel);
     // La pause du décompte n'est pas dans la vidéo : elle commence à la fin de cette pause.
@@ -407,6 +453,9 @@ fn conclure(partiel: &Path, dossier: &Path, stoppee: bool, reussi: bool, decale:
     let _ = std::fs::remove_file(&ts);
     let Some(instant) = premiere else {
         let _ = std::fs::remove_file(partiel);
+        if let Some(f) = &place {
+            let _ = std::fs::remove_file(f);
+        }
         for (_, p, _) in &autres {
             let _ = std::fs::remove_file(p);
         }
@@ -424,6 +473,7 @@ fn conclure(partiel: &Path, dossier: &Path, stoppee: bool, reussi: bool, decale:
     let Some(cible) = cible else {
         return Fin::Erreur(format!("Vidéo gardée sous {}", partiel.display()));
     };
+    let releves = ranger_les_releves(place, &cible);
     if !reussi {
         return match std::fs::rename(partiel, &cible) {
             Ok(()) => Fin::Erreur(format!("Enregistrement interrompu : vérifie {}", cible.display())),
@@ -439,10 +489,19 @@ fn conclure(partiel: &Path, dossier: &Path, stoppee: bool, reussi: bool, decale:
     match son {
         Ok(()) => {
             let _ = std::fs::remove_file(partiel);
-            if let Some(premier) = premier.filter(|_| !autres.is_empty())
-                && let Err(e) = coller_les_ecrans(&cible, instant, decale, &premier, autres)
-            {
-                return Fin::Erreur(format!("Les écrans n'ont pas pu être collés ({e}) : la prise garde le premier, {}", cible.display()));
+            match premier {
+                Some(premier) if !autres.is_empty() => {
+                    if let Err(e) = coller_les_ecrans(&cible, instant, decale, &premier, autres, &releves) {
+                        return Fin::Erreur(format!("Les écrans n'ont pas pu être collés ({e}) : la prise garde le premier, {}", cible.display()));
+                    }
+                }
+                // Un seul écran filmé en entier : ses gestes traduits, sans quoi les zooms tomberaient à côté.
+                Some(premier) => {
+                    if let Err(e) = poser_le_journal_ecran_entier(&cible, instant, &premier, &releves) {
+                        eprintln!("journal de l'écran entier non traduit : {e}");
+                    }
+                }
+                None => {}
             }
             Fin::Prise(cible, instant)
         }
@@ -470,7 +529,8 @@ impl Drop for Capture {
                     let _ = std::fs::remove_file(horodatage_du(&self.partiel));
                 }
                 let autres = std::mem::take(&mut self.autres);
-                conclure(&self.partiel, &self.dossier, self.stoppee, e.success(), self.decale, &ligne, self.premier.clone(), autres);
+                let place = arreter_le_suivi(self.suivi.take());
+                conclure(&self.partiel, &self.dossier, self.stoppee, e.success(), self.decale, &ligne, self.premier.clone(), autres, place);
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -511,23 +571,72 @@ mod tests {
         assert!(fin.is_some(), "l'enregistreur sourd tourne encore 15 s après « Arrêter »");
     }
 
-    /// UN SEUL ÉCRAN, SANS LA BOÎTE (idée 2) : la fenêtre filmée par sa zone, l'écran entier en plein écran.
+    /// L'ÉCRAN ENTIER (idée 16) : un faux enregistreur note ses arguments, un faux KWin (`MONTEUR2_PLACE`) dit où est
+    /// VerdierCAM. L'écran est filmé par son nom, sans le portail, et les relevés pris pendant la prise finissent à côté
+    /// d'elle, dans `place <prise>.jsonl`.
     #[test]
-    fn la_fenetre_se_filme_a_sa_place() {
-        let args = |texte: &str| -> Vec<String> {
-            let p = noyau::ecrans::lire_place(texte).unwrap();
-            commande_place(&p).get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+    #[cfg(target_os = "linux")]
+    fn l_ecran_de_verdiercam_filme_et_sa_place_notee() {
+        let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
+        let dossier = std::env::temp_dir().join(format!("monteur-ecran-entier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let faux = dossier.join("faux.sh");
+        std::fs::write(
+            &faux,
+            r#"#!/bin/sh
+echo "$@" > "$(dirname "$0")/arguments"
+o=""
+while [ $# -gt 0 ]; do case "$1" in -o) o="$2"; shift;; esac; shift; done
+fin=0
+trap 'fin=1' INT
+printf 'x\nx %s\n' "$(date +%s%6N)" > "$o.ts"
+while [ $fin = 0 ]; do sleep 0.05; done
+ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d=3 -f lavfi -i sine=f=880:d=3 -map 0 -map 1 -map 2 -c:v libx264 -c:a aac "$o"
+"#,
+        )
+        .unwrap();
+        Command::new("chmod").arg("+x").arg(&faux).status().unwrap();
+        let kwin = dossier.join("kwin.json");
+        std::fs::write(&kwin, r#"{"fenetre":[100,50,1200,800],"plein":false,"ecran":"DP-1","ecran_rect":[0,0,1920,1080],"echelle":1,"souris":[10,10],"ecran_souris":"DP-1"}"#).unwrap();
+        // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR) ;
+        // MONTEUR2_PLACE n'est lu que par celui-ci.
+        unsafe {
+            std::env::set_var("MONTEUR2_ECRAN", &faux);
+            std::env::set_var("MONTEUR2_PLACE", &kwin);
+        }
+        let releve = crate::place_kwin::releve().expect("le faux KWin répond");
+        let ecran = releve.ecran.clone().unwrap();
+        let mut c = Capture::lancer_ecrans(&dossier, std::slice::from_ref(&ecran), false).unwrap();
+        c.noter_la_place(Some(releve));
+        let limite = Instant::now() + Duration::from_secs(10);
+        while c.temps().is_none() && Instant::now() < limite {
+            assert!(c.suivre().is_none());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(1200)); // deux ou trois relevés
+        c.arreter();
+        let limite = Instant::now() + Duration::from_secs(60);
+        let mut fin = None;
+        while fin.is_none() && Instant::now() < limite {
+            fin = c.suivre();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        unsafe { std::env::remove_var("MONTEUR2_PLACE") };
+        let arguments = std::fs::read_to_string(dossier.join("arguments")).unwrap_or_default();
+        let prise = match fin {
+            Some(Fin::Prise(p, _)) => p,
+            Some(Fin::Erreur(e)) => panic!("{e}"),
+            _ => panic!("pas de prise"),
         };
-        let zone = args("10 40 1910 1130 0 DP-1 1");
-        let i = zone.iter().position(|a| a == "-w").unwrap();
-        assert_eq!(zone[i + 1], "region");
-        let j = zone.iter().position(|a| a == "-region").unwrap();
-        assert_eq!(zone[j + 1], "1910x1130+10+40");
-        assert!(zone.iter().any(|a| a == "default_input"), "la voix avec");
-        let plein = args("0 0 1920 1200 1 DP-1 1");
-        let i = plein.iter().position(|a| a == "-w").unwrap();
-        assert_eq!(plein[i + 1], "DP-1");
-        assert!(!plein.iter().any(|a| a == "-region"));
+        let releves = noyau::ecrans::lire_releves(&std::fs::read_to_string(noyau::ecrans::chemin_place(&prise)).unwrap_or_default());
+        let restes: Vec<String> = std::fs::read_dir(&dossier).unwrap().filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains("partiel")).collect();
+        let _ = std::fs::remove_dir_all(&dossier);
+        assert!(arguments.starts_with("-w DP-1 "), "l'écran par son nom : {arguments}");
+        assert!(!arguments.contains("portal") && !arguments.contains("-region"), "{arguments}");
+        assert!(releves.len() >= 3, "le relevé du clic et ceux de la prise : {releves:?}");
+        assert!(releves.iter().all(|r| r.ecran.as_deref() == Some("DP-1") && r.fenetre == Some([100.0, 50.0, 1200.0, 800.0])), "{releves:?}");
+        assert!(restes.is_empty(), "rien de partiel ne traîne : {restes:?}");
     }
 
     /// DEUX ÉCRANS (07/12/2026) : un faux enregistreur par écran, qui note sa première image puis, à SIGINT, écrit une
