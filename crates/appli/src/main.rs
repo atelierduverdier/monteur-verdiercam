@@ -865,6 +865,12 @@ impl Monteur {
         let s = suivi.clone();
         let nom = t.nom.clone();
         let fil = std::thread::spawn(move || {
+            // UN RENDU PLUS RAPIDE (08/12/2026, `docs/quinze-idees.md`, idée 8) : l'encodeur de la carte graphique, essayé
+            // une fois au premier rendu puis retenu ; x264 s'il n'y en a pas, ou s'il a échoué une fois.
+            let encodeur = noyau::encodeur::encodeur_du_poste();
+            if let Ok(mut e) = s.encodeur.lock() {
+                *e = encodeur;
+            }
             let fait = match reel {
                 // Le recadrage d'un réel est calculé : le préréglage n'a que des textes fixes. Quelques octets
                 // laissés à chaque réel rendu, le temps que le Monteur reste ouvert.
@@ -875,6 +881,12 @@ impl Monteur {
                         .map(|()| format!("Réel rendu : {}.", sortie.file_name().unwrap_or_default().to_string_lossy()))
                 }
                 None => rendu::monter(&video, &montage, &voix, &pre, &s),
+            };
+            let fait = if s.repli.load(std::sync::atomic::Ordering::Relaxed) {
+                noyau::encodeur::retenir_x264();
+                fait.map(|t| format!("{t} (L'encodeur de la carte graphique a échoué : rendu refait avec x264, qui servira désormais.)"))
+            } else {
+                fait
             };
             let _ = envoi.send(fait.map_err(|e| e.0));
         });

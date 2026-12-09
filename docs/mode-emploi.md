@@ -211,6 +211,12 @@ tes vignettes. « Écrire la vignette » la pose à côté de la vidéo (PNG et 
 Le bouton **Rendre** : choisis un préréglage (YouTube, YouTube 1440p, Court vertical, Brouillon, Extrait GIF) et
 mets-le dans la file ; tu peux continuer à monter pendant ce temps.
 
+Le rendu passe par la **carte graphique** quand elle sait encoder la vidéo : sous Linux, c'est VAAPI sur une carte AMD
+ou Intel, NVENC sur une carte NVIDIA ; sous Windows, NVENC, AMF ou Quick Sync. L'encodage va alors environ deux fois
+plus vite. Le Monteur l'essaie une fois, au premier rendu, sur une seconde noire, et retient le résultat. Si la carte
+échoue en plein rendu, le rendu est refait avec x264, et x264 sert désormais. Pour essayer de nouveau la carte,
+supprime le fichier `encodeur` du dossier des réglages du Monteur.
+
 Pour YouTube, **Avant de rendre** dit en rouge ce qui manque : la vignette pas écrite, le titre vide, le carton de fin
 décoché, des sous-titres que tu n'as pas relus dans le panneau Texte. Le bouton de chaque ligne mène où le régler. Tu
 peux rendre quand même. Le rendu YouTube donne la vidéo montée, puis,

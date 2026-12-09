@@ -16,6 +16,10 @@ changer sous Linux : mêmes dossiers, même verrou que le Monteur 1, même dialo
 | verrou lu dans `/proc` seul | en plus, le fichier reste verrouillé par le système (`File::try_lock`) : sous Windows c'est lui qui compte, et un plantage le lâche | `noyau::verrou` |
 | deuxième lancement : « déjà ouvert » sur la sortie d'erreur, invisible depuis le menu | la fenêtre du premier vient : un script confié à KWin sous KDE (la fenêtre du processus noté dans le verrou), `SetForegroundWindow` sous Windows (la fenêtre retrouvée à son titre) ; sinon une notification, ou une boîte sous Windows | `deja_ouvert.rs` |
 
+**L'encodeur de la carte graphique** (idée 8 de `quinze-idees.md`, `noyau::encodeur`) : essayés dans l'ordre,
+VAAPI, NVENC et Quick Sync sous Linux ; NVENC, AMF et Quick Sync sous Windows. Le premier qui encode une seconde
+noire est retenu dans `monteur/encodeur`, sinon x264. Une image de moins de 128 px passe par x264 (VAAPI la refuse).
+
 **VerdierCAM introuvable** : Filmer ouvre le dialogue « Où est VerdierCAM ? » et note le
 choix dans `monteur/verdiercam`. Ordre de recherche : `MONTEUR_VERDIERCAM`, ce choix, à côté du
 Monteur (`VerdierCAM.exe` ou `VerdierCAM.AppImage`), puis `~/VerdierCAM/programmes/` sous Linux.

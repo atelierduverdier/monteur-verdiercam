@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use composeur::dessin::{Compositeur, R};
 use composeur::police::Polices;
 use noyau::Erreur;
+use noyau::encodeur::Encodeur;
 use noyau::montage::{Insertion, Montage};
 use noyau::prereglages::Prereglage;
 use noyau::sous_titres::{image_gardee, son_retire};
@@ -41,6 +42,10 @@ pub struct Suivi {
     pub assez: AtomicBool,
     /// Avant les images : DeepFilterNet débruite la voix.
     pub debruitage: AtomicBool,
+    /// L'encodeur à prendre (idée 8) ; x264 d'office, comme dans les contrôles.
+    pub encodeur: Mutex<Encodeur>,
+    /// L'encodeur de la carte a échoué : le rendu a été refait avec x264.
+    pub repli: AtomicBool,
 }
 
 impl Suivi {
@@ -189,11 +194,10 @@ fn graphe_son(retire: &[(f64, f64)], clips: &[ClipSon], fondus: &[(f64, f64, f64
 
 #[allow(clippy::too_many_arguments)]
 /// `voix` : le son de la prise, ou son WAV débruité (mêmes instants).
-pub fn commande_encodage(voix: &Path, sortie: &Path, l: u32, h: u32, ips: &str, retire: &[(f64, f64)], son: bool, clips: &[ClipSon], fondus: &[(f64, f64, f64)], volume: Option<&str>, pre: &Prereglage) -> Vec<String> {
-    let mut cmd = vec![
-        s("ffmpeg"), s("-v"), s("error"), s("-y"), s("-nostats"), s("-f"), s("rawvideo"), s("-pix_fmt"), s("rgba"),
-        s("-s"), format!("{l}x{h}"), s("-r"), s(ips), s("-i"), s("-"),
-    ];
+pub fn commande_encodage(voix: &Path, sortie: &Path, l: u32, h: u32, ips: &str, retire: &[(f64, f64)], son: bool, clips: &[ClipSon], fondus: &[(f64, f64, f64)], volume: Option<&str>, pre: &Prereglage, enc: Encodeur) -> Vec<String> {
+    let mut cmd = vec![s("ffmpeg"), s("-v"), s("error"), s("-y"), s("-nostats")];
+    cmd.extend(enc.avant_entrees());
+    cmd.extend([s("-f"), s("rawvideo"), s("-pix_fmt"), s("rgba"), s("-s"), format!("{l}x{h}"), s("-r"), s(ips), s("-i"), s("-")]);
     if son {
         cmd.extend([s("-i"), voix.to_string_lossy().into_owned()]);
         for c in clips.iter().filter(|c| c.son) {
@@ -209,11 +213,16 @@ pub fn commande_encodage(voix: &Path, sortie: &Path, l: u32, h: u32, ips: &str, 
     } else {
         cmd.extend([s("-map"), s("0:v")]);
     }
-    if let Some(f) = pre.image {
-        cmd.extend([s("-vf"), s(f)]);
+    // UN RENDU PLUS RAPIDE (idée 8) : l'encodeur de la carte, s'il y en a un ; le GIF n'en a pas.
+    let enc = if pre.x264.is_some() { enc } else { Encodeur::X264 };
+    let filtres: Vec<&str> = pre.image.into_iter().chain(enc.filtre()).collect();
+    if !filtres.is_empty() {
+        cmd.extend([s("-vf"), filtres.join(",")]);
     }
     if let Some((crf, vitesse)) = pre.x264 {
-        cmd.extend(["-c:v", "libx264", "-crf", crf, "-preset", vitesse, "-pix_fmt", "yuv420p", "-movflags", "+faststart"].map(String::from));
+        let (num, den) = ips.split_once('/').map_or((30.0, 1.0), |(n, d)| (n.parse().unwrap_or(30.0), d.parse().unwrap_or(1.0)));
+        let brouillon = pre.suffixe == noyau::SUFFIXE_BROUILLON;
+        cmd.extend(enc.arguments(crf, vitesse, noyau::encodeur::debit(l, h, num / den, pre.image, brouillon)));
     }
     cmd.push(sortie.to_string_lossy().into_owned());
     cmd
@@ -685,13 +694,56 @@ fn peindre(image: Image, c: &Compositeur, voix: &Compositeur, l: u32, h: u32, lo
 }
 
 /// Rend le montage dans `sortie` (écrit en `.partiel.mp4`, renommé une fois fini).
+/// Un rendu raté : par l'encodeur (on peut le refaire avec x264), ou par autre chose.
+enum Echec {
+    Encodeur(Erreur),
+    Autre(Erreur),
+}
+
+impl From<Erreur> for Echec {
+    fn from(e: Erreur) -> Self {
+        Self::Autre(e)
+    }
+}
+
+impl Echec {
+    fn erreur(self) -> Erreur {
+        match self {
+            Self::Encodeur(e) | Self::Autre(e) => e,
+        }
+    }
+}
+
+/// Le rendu, avec l'encodeur de `suivi`. Si c'est celui de la carte et qu'il échoue, le rendu est refait avec x264
+/// (`suivi.repli` le dit) : la vidéo n'est jamais perdue pour un pilote capricieux.
 pub fn rendre(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, sortie: &Path, suivi: &Suivi) -> Result<(), Erreur> {
+    let enc = suivi.encodeur.lock().map(|e| *e).unwrap_or_default();
+    match rendre_avec(video, montage, voix, pre, sortie, suivi, enc) {
+        // Un arrêt demandé laisse l'encodeur finir sans erreur : un encodeur en échec a donc vraiment échoué (c'est lui
+        // qui a levé `arret`, en refusant les images).
+        Err(Echec::Encodeur(e)) if enc.materiel() => {
+            eprintln!("{} a échoué ({}) : le rendu repart avec x264", enc.nom(), e.0);
+            suivi.repli.store(true, Ordering::Relaxed);
+            suivi.arret.store(false, Ordering::Relaxed);
+            if let Ok(mut m) = suivi.encodeur.lock() {
+                *m = Encodeur::X264;
+            }
+            suivi.faites.store(0, Ordering::Relaxed);
+            rendre_avec(video, montage, voix, pre, sortie, suivi, Encodeur::X264).map_err(Echec::erreur)
+        }
+        r => r.map_err(Echec::erreur),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rendre_avec(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, sortie: &Path, suivi: &Suivi, enc: Encodeur) -> Result<(), Echec> {
     let infos = sonder(video)?;
     let (num, den) = cadence(&infos.images_par_s);
     let ips_texte = format!("{num}/{den}");
     let ips = num as f64 / den as f64;
     let (l, h) = (infos.largeur as u32, infos.hauteur as u32);
     let (lo, ho) = (l - l % 2, h - h % 2);
+    let enc = enc.pour_la_taille(lo, ho);
     let dossier = video.parent().unwrap_or(Path::new(".")).to_path_buf();
     let partiel = videos::chemin_partiel(sortie);
     let retire = son_retire(montage);
@@ -708,7 +760,7 @@ pub fn rendre(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, so
         .collect();
     for i in &montage.insertions {
         if !dossier.join(&i.video).exists() {
-            return Err(Erreur(format!("Vidéo insérée introuvable : {}", i.video)));
+            return Err(Erreur(format!("Vidéo insérée introuvable : {}", i.video)).into());
         }
     }
     // La webcam montrée, si son fichier se lit ; sinon le rendu se fait sans elle, comme l'aperçu.
@@ -730,7 +782,7 @@ pub fn rendre(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, so
         suivi.debruitage.store(false, Ordering::Relaxed);
         match r {
             Ok(()) => true,
-            Err(e) if suivi.arret.load(Ordering::Relaxed) => return Err(e),
+            Err(e) if suivi.arret.load(Ordering::Relaxed) => return Err(e.into()),
             Err(e) => {
                 eprintln!("{} : afftdn en secours", e.0);
                 false
@@ -739,7 +791,7 @@ pub fn rendre(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, so
     };
     let source_son = if debruite { wav.0.as_path() } else { video };
     let volume = if son { filtre_son(source_son, debruite, &retire, &clips, &fondus, voix) } else { None };
-    let mut encodeur = lancer(&commande_encodage(source_son, &partiel, lo, ho, &ips_texte, &retire, son, &clips, &fondus, volume.as_deref(), pre), true)?;
+    let mut encodeur = lancer(&commande_encodage(source_son, &partiel, lo, ho, &ips_texte, &retire, son, &clips, &fondus, volume.as_deref(), pre, enc), true)?;
     let mut entree = encodeur.stdin.take().expect("entrée de l'encodeur");
     let erreurs = encodeur.stderr.take();
     // Lue à part : ffmpeg bloquerait s'il remplissait sa sortie d'erreur.
@@ -815,13 +867,15 @@ pub fn rendre(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, so
         let _ = std::fs::remove_file(&partiel);
         // L'encodeur qui refuse passe d'abord : sinon il ne restait que « l'encodeur s'est arrêté ».
         if !code.success() {
-            return Err(Erreur(format!("L'encodage a échoué : {}", cause_ffmpeg(&bavard))));
+            let e = Erreur(format!("L'encodage a échoué : {}", cause_ffmpeg(&bavard)));
+            // Seul l'échec d'un encodeur de la carte se rattrape avec x264.
+            return Err(if enc.materiel() { Echec::Encodeur(e) } else { Echec::Autre(e) });
         }
         lu?;
         resultat?;
-        return Err(Erreur("Rendu arrêté.".into()));
+        return Err(Erreur("Rendu arrêté.".into()).into());
     }
-    std::fs::rename(&partiel, sortie).map_err(|e| Erreur(format!("{} : {e}", sortie.display())))
+    std::fs::rename(&partiel, sortie).map_err(|e| Erreur(format!("{} : {e}", sortie.display())).into())
 }
 
 /// Toute la sortie d'une prise : `<vidéo> montage YouTube.mp4`, les sous-titres à part s'il y en a,
@@ -952,6 +1006,57 @@ pub fn sonder(video: &Path) -> Result<Infos, Erreur> {
 mod tests_volume {
     use super::*;
     use std::process::Command;
+
+    /// Une petite prise de 2 s, avec du son ; 256 × 160 : VAAPI refuse les images de moins de 128 px.
+    fn petite_prise(d: &Path) -> PathBuf {
+        let v = d.join("prise.mp4");
+        let fait = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=256x160:r=30:d=2", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+            .arg(&v)
+            .status()
+            .unwrap();
+        assert!(fait.success());
+        v
+    }
+
+    /// UN RENDU PLUS RAPIDE (idée 8) : l'encodeur de la carte qui échoue (ici VAAPI sur un périphérique qui n'existe
+    /// pas) ne perd pas le rendu : il est refait avec x264, et `repli` le dit pour que le poste le retienne.
+    #[test]
+    fn l_encodeur_de_la_carte_qui_echoue_repasse_par_x264() {
+        let d = std::env::temp_dir().join(format!("repli-x264-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (v, s) = (petite_prise(&d), d.join("sortie.mp4"));
+        // SAFETY : seul ce contrôle lit MONTEUR2_VAAPI (les autres rendent avec x264).
+        unsafe { std::env::set_var("MONTEUR2_VAAPI", "/nexiste/pas") };
+        let m = Montage { duree: 2.0, largeur: 256, hauteur: 160, ..Montage::default() };
+        let suivi = Suivi { encodeur: Mutex::new(Encodeur::Vaapi), ..Suivi::default() };
+        let r = rendre(&v, &m, &Voix::aucune(), &noyau::prereglages::PREREGLAGES[0], &s, &suivi);
+        let infos = sonder(&s);
+        let _ = std::fs::remove_dir_all(&d);
+        r.unwrap();
+        assert!(suivi.repli.load(Ordering::Relaxed), "le repli est dit");
+        assert_eq!(*suivi.encodeur.lock().unwrap(), Encodeur::X264);
+        let infos = infos.unwrap();
+        assert!((infos.duree - 2.0).abs() < 0.2 && infos.son, "{infos:?}");
+    }
+
+    /// Sur cette machine, à la main (`cargo test -p rendu essai_vaapi -- --ignored`) : le rendu par la carte, sans repli.
+    #[test]
+    #[ignore]
+    fn essai_vaapi_sur_cette_machine() {
+        let d = std::env::temp_dir().join(format!("essai-vaapi-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (v, s) = (petite_prise(&d), d.join("sortie.mp4"));
+        let suivi = Suivi { encodeur: Mutex::new(Encodeur::Vaapi), ..Suivi::default() };
+        let r = rendre(&v, &Montage { duree: 2.0, largeur: 256, hauteur: 160, ..Montage::default() }, &Voix::aucune(), &noyau::prereglages::PREREGLAGES[0], &s, &suivi);
+        let codec = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0"]).arg(&s).output().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        r.unwrap();
+        assert!(!suivi.repli.load(Ordering::Relaxed), "VAAPI a échoué ici");
+        eprintln!("{}", String::from_utf8_lossy(&codec.stdout));
+    }
 
     /// Une coupe entre un plan rouge et un plan bleu : mêmes images au total, et les deux couleurs
     /// mêlées au raccord.

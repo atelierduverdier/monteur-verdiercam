@@ -10,6 +10,7 @@ pub mod avant_rendre;
 pub mod description;
 pub mod ecrans;
 pub mod ecriture;
+pub mod encodeur;
 pub mod fiches;
 pub mod journal;
 pub mod montage;
