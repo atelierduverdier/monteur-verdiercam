@@ -70,6 +70,15 @@ l'un sous l'autre à côté du bouton, à sa hauteur ; la ligne change dès le c
 des deux écrans (07/12/2026) et il est dans `claude/une-video-un-dossier`, la version de la barre des tâches. Le faux enregistreur des
 contrôles liste désormais des modes de webcam comme le vrai.
 
+**Trouvé en route, pas corrigé ici** :
+
+- La construction pour Windows ne passe plus : le menu « Deux écrans : l'autre en médaillon » (idée 14) appelle
+  `capture::medaillon_choisi` et `capture::chemin_medaillon`, qui n'existent que sous Linux (`capture.rs`, pas
+  `capture_windows.rs`). Déjà ainsi dans `c8677d2`. Avec ces deux fonctions posées pour l'essai dans
+  `capture_windows.rs`, le code de ce chantier passe `cargo check` pour Windows.
+- `preparation_comme_le_monteur1` (noyau) échoue dans un arbre de travail git : `reference.json` contient en dur le
+  chemin du dépôt principal. Il ne passe que dans `/home/christophe/Projets/logiciels/monteur-rs`.
+
 ## À vérifier devant l'écran
 
 Une vraie prise en « Fenêtre seule » avec une fenêtre posée par-dessus VerdierCAM : elle ne doit pas se voir. Ça
