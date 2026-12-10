@@ -95,7 +95,7 @@ fn verite(v: &Value) -> bool {
 
 /// La date d'un nom d'OBS (« 2026-11-01 07-30-28 »), comme `_DATE_NOM` du Monteur 1 :
 /// `AAAA-MM-JJ`, un séparateur parmi « _T », puis `HH`, « -h:. », `MM`, « -m:. », `SS`.
-fn date_du_nom(nom: &str) -> Option<(i32, u32, u32, u32, u32, u32)> {
+pub(crate) fn date_du_nom(nom: &str) -> Option<(i32, u32, u32, u32, u32, u32)> {
     let c: Vec<char> = nom.chars().collect();
     let chiffres = |i: usize, n: usize| -> Option<u32> {
         let s: String = c.get(i..i + n)?.iter().collect();

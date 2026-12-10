@@ -1,7 +1,11 @@
 //! Un dossier par projet (Christophe, 05/11/2026 : « que chaque projet ait son dossier, afin de pas
 //! tout mélanger ») : `~/Vidéos/Projets/<nom>/` tient la prise, son montage, ses vignettes, ses
-//! sous-titres et les vidéos qu'on y importe. La prise y est déplacée, pas copiée. Comme tout s'écrit
-//! à côté de la vidéo, un projet est simplement un dossier : le Monteur 1 l'ouvre aussi.
+//! sous-titres et les vidéos qu'on y importe. La prise y est déplacée, pas copiée.
+//!
+//! UNE VIDÉO, UN DOSSIER (10/12/2026, `docs/chantiers/une-video-un-dossier.md`) : un projet créé
+//! désormais est RANGÉ (`rangement`) : chaque fichier y a sa place, dans des sous-dossiers. Une prise
+//! neuve de Copies d'écran devient un projet d'elle-même au premier « Préparer le montage »
+//! (`a_ranger_d_office`), sous la date de la prise. Le Monteur 1 n'est plus suivi pour ces projets.
 
 use std::path::{Path, PathBuf};
 
@@ -38,7 +42,8 @@ pub fn lister(racine: &Path) -> Vec<PathBuf> {
 }
 
 /// Déplace la prise, ce qui l'accompagne et sa fiche dans le projet `nom`, créé s'il n'existe pas.
-/// Rend le nouveau chemin de la vidéo. Rien n'est écrasé (`videos::deplacer`).
+/// Rend le nouveau chemin de la vidéo. Rien n'est écrasé (`videos::deplacer`). Un projet neuf (ou un
+/// dossier vide) est rangé ; un projet d'avant, qui tient déjà des fichiers, reste à plat.
 pub fn ranger_dans_un_projet(
     fiches: &mut Fiches,
     chemin_fiches: &Path,
@@ -47,7 +52,77 @@ pub fn ranger_dans_un_projet(
     nom: &str,
 ) -> Result<PathBuf, Erreur> {
     let nom = nom_de_projet(nom).ok_or_else(|| Erreur("Ce nom de projet est vide.".into()))?;
-    videos::deplacer(fiches, chemin_fiches, video, &racine.join(nom))
+    let dossier = racine.join(nom);
+    creer_si_neuf(&dossier)?;
+    videos::deplacer(fiches, chemin_fiches, video, &dossier)
+}
+
+/// Un projet neuf, ou un dossier vide : créé, rangé (son `Monteur/`). Un dossier qui tient déjà
+/// quelque chose n'est pas touché.
+pub fn creer_si_neuf(dossier: &Path) -> Result<(), Erreur> {
+    let vide = std::fs::read_dir(dossier).map_or(true, |mut e| e.next().is_none());
+    if vide {
+        std::fs::create_dir_all(dossier.join(crate::rangement::MONTEUR)).map_err(|e| Erreur(format!("{} : {e}", dossier.display())))?;
+    }
+    Ok(())
+}
+
+/// Le nom qu'une prise donne à son projet : sa date, puis le titre s'il est écrit (« 2026-12-09
+/// Gnome recto verso ») ; sans titre, la date et l'heure (« 2026-12-09 14-40 »). La date est celle du
+/// nom de la prise (OBS, le Monteur), sinon celle du fichier.
+pub fn nom_d_office(video: &Path, titre: &str) -> String {
+    use chrono::{Local, TimeZone};
+    let stem = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let (jour, heure) = match crate::journal::date_du_nom(&stem) {
+        Some((a, m, j, h, mi, _)) => (format!("{a:04}-{m:02}-{j:02}"), format!("{h:02}-{mi:02}")),
+        None => {
+            let t = std::fs::metadata(video).and_then(|m| m.modified()).ok();
+            let d = t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).and_then(|d| Local.timestamp_opt(d.as_secs() as i64, 0).earliest());
+            d.map_or_else(|| ("prise".into(), stem.clone()), |d| (d.format("%Y-%m-%d").to_string(), d.format("%H-%M").to_string()))
+        }
+    };
+    let titre = titre.replace(['\\', ':', '*', '?', '"', '<', '>', '|'], " ");
+    match nom_de_projet(&titre) {
+        Some(t) => format!("{jour} {t}"),
+        None => nom_de_projet(&format!("{jour} {heure}")).unwrap_or(jour),
+    }
+}
+
+/// Un nom pas encore pris dans `racine` : `nom`, sinon « nom (2) », « nom (3) »…
+pub fn nom_libre(racine: &Path, nom: &str) -> String {
+    (1..)
+        .map(|i| if i == 1 { nom.to_string() } else { format!("{nom} ({i})") })
+        .find(|n| !racine.join(n).exists())
+        .expect("un nom finit par être libre")
+}
+
+/// Une prise neuve : rien n'en a encore été fait (ni vignette, ni description, ni rendu, ni montage
+/// travaillé). Sa webcam, son montage d'arrivée (la webcam calée) et ses journaux ne comptent pas.
+pub fn prise_neuve(video: &Path) -> bool {
+    use crate::rangement::Place;
+    let travaillee = videos::fichiers_lies_et_places(video).iter().any(|(_, p)| matches!(p, Place::YouTube | Place::Reels | Place::Brouillons));
+    if travaillee {
+        return false;
+    }
+    let chemin = videos::chemin_derive(video, crate::SUFFIXE_PROJET);
+    match crate::montage::Montage::lire(&chemin) {
+        Some(m) => m.zooms.is_empty() && m.etiquettes.is_empty() && m.sous_titres.is_empty() && m.coupes.is_empty() && m.chapitres.is_empty() && m.insertions.is_empty() && m.marques.is_empty(),
+        None => true,
+    }
+}
+
+/// VIDÉOS À VENIR RANGÉES D'OFFICE : une prise neuve de Copies d'écran (`copies`) part dans son projet
+/// au premier « Préparer le montage ». Une vidéo ouverte d'ailleurs, ou déjà travaillée, ne bouge pas.
+pub fn a_ranger_d_office(video: &Path, copies: &Path) -> bool {
+    let dossier = video.parent().unwrap_or(Path::new("."));
+    videos::cle(dossier) == videos::cle(copies) && prise_neuve(video)
+}
+
+/// La prise part dans un projet à elle, rangé, nommé d'après elle (`nom_d_office`) ; rend le
+/// nouveau chemin de la vidéo. Rien n'est écrasé : le nom est pris libre.
+pub fn ranger_d_office(fiches: &mut Fiches, chemin_fiches: &Path, video: &Path, racine: &Path, titre: &str) -> Result<PathBuf, Erreur> {
+    let nom = nom_libre(racine, &nom_d_office(video, titre));
+    ranger_dans_un_projet(fiches, chemin_fiches, video, racine, &nom)
 }
 
 /// Copie une vidéo dans le projet ; rend son chemin relatif au dossier du projet (celui que garde
@@ -116,12 +191,74 @@ mod tests {
         let chemin_fiches = d.join("fiches.json");
         let nouvelle = ranger_dans_un_projet(&mut fiches, &chemin_fiches, &video, &projets, "Graver une image").unwrap();
         assert!(nouvelle.ends_with("Graver une image/x.mp4") && nouvelle.exists());
-        assert!(projets.join("Graver une image/x montage.json").exists());
-        assert!(projets.join("Graver une image/x vignette YouTube.png").exists());
+        assert!(projets.join("Graver une image/Monteur/x montage.json").exists(), "un projet neuf est rangé");
+        assert!(projets.join("Graver une image/YouTube/x vignette YouTube.png").exists());
         assert!(!video.exists(), "déplacée, pas copiée");
         assert!(copies.join("autre.mp4").exists(), "le reste ne bouge pas");
         assert_eq!(fiches.fiches[&videos::cle(&nouvelle)].titre, "GRAVER", "la fiche suit");
         assert_eq!(lister(&projets).len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Le nom d'office : la date de la prise, puis le titre ; sans titre, la date et l'heure. Un nom
+    /// pris ne l'est pas deux fois.
+    #[test]
+    fn le_nom_d_office() {
+        let v = Path::new("/c/2026-12-09 14-40-12.mp4");
+        assert_eq!(nom_d_office(v, ""), "2026-12-09 14-40");
+        assert_eq!(nom_d_office(v, "  Gnome recto verso "), "2026-12-09 Gnome recto verso");
+        assert_eq!(nom_d_office(v, "Gnome : recto/verso ?"), "2026-12-09 Gnome recto verso");
+        let d = jetable("libre");
+        std::fs::create_dir_all(d.join("2026-12-09 14-40")).unwrap();
+        assert_eq!(nom_libre(&d, "2026-12-09 14-40"), "2026-12-09 14-40 (2)");
+        assert_eq!(nom_libre(&d, "autre"), "autre");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Rangée d'office : seulement une prise neuve de Copies d'écran. Elle part dans un projet rangé
+    /// à son nom, et un projet d'avant, qui tient déjà des fichiers, n'est jamais rendu rangé.
+    #[test]
+    fn la_prise_neuve_rangee_d_office() {
+        let d = jetable("office");
+        let (copies, ailleurs, projets) = (d.join("Copies"), d.join("Ailleurs"), d.join("Projets"));
+        for x in [&copies, &ailleurs] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        let neuve = copies.join("2026-12-09 14-40-12.mp4");
+        std::fs::write(&neuve, "prise").unwrap();
+        std::fs::write(copies.join("2026-12-09 14-40-12 webcam.mkv"), "webcam").unwrap();
+        // Le montage d'arrivée : la webcam calée, rien d'autre.
+        let mut m = crate::montage::Montage { webcam: Some(crate::montage::Webcam::nouvelle("2026-12-09 14-40-12 webcam.mkv".into(), 0.5)), ..Default::default() };
+        m.ecrire(&copies.join("2026-12-09 14-40-12 montage.json")).unwrap();
+        assert!(a_ranger_d_office(&neuve, &copies));
+        std::fs::write(ailleurs.join("v.mp4"), "v").unwrap();
+        assert!(!a_ranger_d_office(&ailleurs.join("v.mp4"), &copies), "ouverte d'ailleurs : elle ne bouge pas");
+        // Déjà travaillée : une vignette, ou un montage avec des sous-titres.
+        let vieille = copies.join("vieille.mp4");
+        std::fs::write(&vieille, "v").unwrap();
+        std::fs::write(copies.join("vieille vignette YouTube.png"), "png").unwrap();
+        assert!(!a_ranger_d_office(&vieille, &copies));
+        let dite = copies.join("dite.mp4");
+        std::fs::write(&dite, "v").unwrap();
+        let mut m = crate::montage::Montage::default();
+        m.sous_titres.push(serde_json::from_value(serde_json::json!({"debut": 0.0, "fin": 1.0, "texte": "bonjour"})).unwrap());
+        m.ecrire(&copies.join("dite montage.json")).unwrap();
+        assert!(!a_ranger_d_office(&dite, &copies));
+        // Elle part dans son projet, rangé.
+        let mut fiches = Fiches::default();
+        let nouvelle = ranger_d_office(&mut fiches, &d.join("fiches.json"), &neuve, &projets, "").unwrap();
+        let projet = PathBuf::from(videos::cle(&projets.join("2026-12-09 14-40")));
+        assert_eq!(nouvelle, projet.join("2026-12-09 14-40-12.mp4"));
+        assert!(projet.join("Monteur/2026-12-09 14-40-12 montage.json").exists());
+        assert!(projet.join("2026-12-09 14-40-12 webcam.mkv").exists());
+        assert!(!copies.join("2026-12-09 14-40-12 webcam.mkv").exists());
+        // Un projet d'avant, qui tient déjà des fichiers : il reste à plat.
+        let avant = projets.join("Avant");
+        std::fs::create_dir_all(&avant).unwrap();
+        std::fs::write(avant.join("a.mp4"), "a").unwrap();
+        let mut f2 = Fiches::default();
+        ranger_dans_un_projet(&mut f2, &d.join("fiches.json"), &vieille, &projets, "Avant").unwrap();
+        assert!(!avant.join("Monteur").exists() && avant.join("vieille vignette YouTube.png").exists(), "un projet d'avant reste à plat");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

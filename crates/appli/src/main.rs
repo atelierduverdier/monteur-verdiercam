@@ -300,6 +300,8 @@ struct Monteur {
     verdiercam_pid: Option<u32>,
     /// La prise tout juste filmée : Préparer se lance dès qu'elle est ouverte.
     a_preparer: Option<PathBuf>,
+    /// La prise que le rangement d'office n'a pas pu déplacer : elle se prépare où elle est, sans réessayer.
+    sans_ranger: Option<PathBuf>,
     /// La demande de journal posée à un VerdierCAM déjà ouvert, pendant la prise (idée 1).
     demande_journal: Option<DemandeJournal>,
     /// Le panneau Texte : ce qu'on y cherche, et la phrase que la lecture y a amenée.
@@ -647,6 +649,7 @@ impl Monteur {
             selection: Default::default(),
             ouvrir_corbeille: false,
             a_preparer: None,
+            sans_ranger: None,
             demande_journal: None,
             cherche: String::new(),
             phrase_suivie: None,
@@ -807,6 +810,122 @@ impl Monteur {
         self.fermer_prise();
         self.changer_de_dossier(dossier);
         self.message = format!("Projet « {nom} » créé dans {} : Fichier › Ajouter une prise au projet.", self.dossier.chemin.display());
+    }
+
+    /// « Préparer le montage ». UNE VIDÉO, UN DOSSIER (10/12/2026) : une prise neuve de Copies d'écran part d'abord
+    /// dans un projet à elle (`projets::a_ranger_d_office`), puis se prépare là, une fois rouverte.
+    fn lancer_la_preparation(&mut self) {
+        let Some(p) = &self.prise else { return };
+        if p.preparation.is_some() {
+            return;
+        }
+        let video = p.video.clone();
+        // Un rendu ou un envoi en cours lit les fichiers de la prise : rien ne bouge pendant ce temps.
+        if !self.occupe() && self.sans_ranger.as_ref() != Some(&video) && noyau::projets::a_ranger_d_office(&video, &self.copies) {
+            self.ranger_d_office(true);
+            return;
+        }
+        if let Some(p) = &mut self.prise {
+            p.preparer();
+            self.message = "Préparation en cours : voix, mouvement de l'image, gestes, silences…".into();
+        }
+    }
+
+    /// Le titre d'une vidéo : celui de sa description YouTube, sinon celui de sa vignette.
+    fn titre_de(&self, video: &Path) -> String {
+        noyau::description::Description::lire(&noyau::chemin_derive(video, noyau::SUFFIXE_DESCRIPTION))
+            .ok()
+            .map(|d| d.titre)
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| self.fiches.fiches.get(&noyau::videos::cle(video)).map(|f| f.titre.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Avant de déplacer la prise ouverte : son montage et sa description en attente écrits, la prise fermée, les fiches
+    /// écrites. Rend le chemin de la vidéo.
+    fn lacher_la_prise(&mut self) -> Option<PathBuf> {
+        let mut p = self.prise.take()?;
+        if let Some(e) = p.ecrire_si_besoin(true) {
+            self.message = e;
+        }
+        if let Some(e) = self.youtube.ecrire_si_besoin(true) {
+            self.message = e;
+        }
+        let video = p.video.clone();
+        drop(p);
+        self.vue.oublier_source();
+        self.ecrire_fiches();
+        Some(video)
+    }
+
+    /// Un rendu, un envoi ou un rendu en attente : les fichiers des prises ne doivent pas bouger.
+    fn occupe(&self) -> bool {
+        self.rendu.is_some() || self.envoi.is_some() || self.file.iter().any(|t| matches!(t.etat, EtatTravail::Attente))
+    }
+
+    /// La prise ouverte part dans un projet à elle, nommé d'après sa date et son titre ; `preparer` : la préparation
+    /// se lance une fois la prise rouverte là-bas. Si elle ne peut pas partir, elle reste, et se prépare où elle est.
+    fn ranger_d_office(&mut self, preparer: bool) {
+        let Some(video) = self.lacher_la_prise() else { return };
+        let titre = self.titre_de(&video);
+        let suite = if preparer { " Préparation en cours…" } else { "" };
+        match noyau::projets::ranger_d_office(&mut self.fiches, &chemin_fiches(), &video, &self.racine, &titre) {
+            Ok(nouvelle) => {
+                let dossier = nouvelle.parent().unwrap_or(&self.racine).to_path_buf();
+                let nom = dossier.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.message = format!("Rangée dans Projets › {nom}, avec tout ce qui l'accompagne (Fichier › Remettre dans Copies d'écran la remet).{suite}");
+                self.changer_de_dossier(dossier);
+                self.a_ouvrir = Some(nouvelle.clone());
+                if preparer {
+                    self.a_preparer = Some(nouvelle);
+                }
+            }
+            Err(e) => {
+                self.message = format!("La prise reste dans Copies d'écran : {}.{suite}", e.0);
+                self.sans_ranger = Some(video.clone());
+                if video.exists() {
+                    self.a_ouvrir = Some(video.clone());
+                    if preparer {
+                        self.a_preparer = Some(video);
+                    }
+                }
+            }
+        }
+    }
+
+    /// REMETTRE DANS COPIES D'ÉCRAN : la prise ouverte quitte son projet avec tout ce qui l'accompagne, chaque fichier
+    /// revenant à côté d'elle. Le dossier du projet s'en va s'il ne tient plus aucun fichier. Une prise qui a des
+    /// vidéos insérées reste : elles vivent dans le projet.
+    fn remettre_dans_copies(&mut self) {
+        let Some(p) = &self.prise else { return };
+        if self.occupe() {
+            self.message = "Un rendu ou un envoi est en cours : attends sa fin.".into();
+            return;
+        }
+        if !p.montage.insertions.is_empty() {
+            self.message = "Cette prise a des vidéos insérées, rangées dans le projet : elle y reste.".into();
+            return;
+        }
+        let projet = p.dossier().to_path_buf();
+        let Some(video) = self.lacher_la_prise() else { return };
+        match noyau::videos::deplacer(&mut self.fiches, &chemin_fiches(), &video, &self.copies) {
+            Ok(nouvelle) => {
+                let retire = noyau::rangement::retirer_si_vide(&projet);
+                self.message = format!(
+                    "Remise dans Copies d'écran, avec tout ce qui l'accompagne.{}",
+                    if retire { " Le dossier du projet, vide, est retiré." } else { "" }
+                );
+                self.sans_ranger = Some(nouvelle.clone());
+                self.changer_de_dossier(self.copies.clone());
+                self.a_ouvrir = Some(nouvelle);
+            }
+            Err(e) => {
+                self.message = e.0;
+                if video.exists() {
+                    self.a_ouvrir = Some(video);
+                }
+            }
+        }
     }
 
     /// Retour à Copies d'écran : ce qu'on filme ensuite n'ira pas dans le projet.
@@ -1962,12 +2081,8 @@ impl Monteur {
         use outils::{Allure, Icone, filet, outil};
         let t = charte::TEXT;
         let pret = self.prise.as_ref().is_some_and(|p| p.preparation.is_none());
-        if outil(ui, "##preparer", Icone::Preparer, "Préparer le montage", t, Allure::Primaire, "Zooms, étiquettes, sous-titres, temps morts : tout d'un coup.")
-            && pret
-            && let Some(p) = &mut self.prise
-        {
-            p.preparer();
-            self.message = "Préparation en cours : voix, mouvement de l'image, gestes, silences…".into();
+        if outil(ui, "##preparer", Icone::Preparer, "Préparer le montage", t, Allure::Primaire, "Zooms, étiquettes, sous-titres, temps morts : tout d'un coup.") && pret {
+            self.lancer_la_preparation();
         }
         filet(ui);
         if outil(ui, "##rendre", Icone::Rendre, "Rendre", t, Allure::Simple, "Préréglages et file d'attente.") {
@@ -2865,10 +2980,9 @@ impl Application for Monteur {
                 self.ecrire_fiches();
             }
             self.ouvrir(v);
-            if let (Some(f), Some(p)) = (self.a_preparer.take(), &mut self.prise)
-                && p.video == f
-            {
-                p.preparer();
+            let a_preparer = matches!((self.a_preparer.take(), &self.prise), (Some(f), Some(p)) if p.video == f);
+            if a_preparer {
+                self.lancer_la_preparation();
             }
         }
         if let Some(r) = &self.import
@@ -2971,6 +3085,10 @@ impl Application for Monteur {
                 if ui.menu_item_enabled_selected_no_shortcut("Fermer le projet", false, dans_projet) {
                     self.fermer_projet();
                 }
+                let prise_en_projet = self.prise.as_ref().is_some_and(|p| p.dossier().starts_with(&self.racine));
+                if ui.menu_item_enabled_selected_no_shortcut("Remettre dans Copies d'écran", false, prise_en_projet) {
+                    self.remettre_dans_copies();
+                }
                 if ui.menu_item("Ouvrir le dossier sur le disque") {
                     self.ouvrir_le_dossier();
                 }
@@ -3064,11 +3182,8 @@ impl Application for Monteur {
                 if ui.menu_item("Nettoyer la voix…") {
                     self.voix.ouvrir();
                 }
-                if ui.menu_item_enabled_selected_no_shortcut("Préparer le montage", false, pret)
-                    && let Some(p) = &mut self.prise
-                {
-                    p.preparer();
-                    self.message = "Préparation en cours : voix, mouvement de l'image, gestes, silences…".into();
+                if ui.menu_item_enabled_selected_no_shortcut("Préparer le montage", false, pret) {
+                    self.lancer_la_preparation();
                 }
                 if ui.menu_item_enabled_selected_no_shortcut("Proposer les chapitres", false, pret)
                     && let Some(p) = &mut self.prise
