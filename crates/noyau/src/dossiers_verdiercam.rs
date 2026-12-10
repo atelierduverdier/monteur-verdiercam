@@ -65,15 +65,14 @@ pub fn nouveau_chemin(chemin: &Path, deplacements: &[(PathBuf, PathBuf)]) -> Opt
     (cible.as_path() != chemin).then_some(cible)
 }
 
-/// Une valeur qui n'apprend rien : texte vide, zéro, faux, rien.
+/// À la réunion de deux fiches, ce que l'ancienne peut compléter dans la neuve : un texte vide, ou rien (`null`, un
+/// cadre pas choisi). Un booléen ou un nombre de la fiche neuve est gardé, même faux ou zéro : un `false` choisi
+/// depuis ne doit pas redevenir l'ancien `true`.
 fn vide(v: &Value) -> bool {
     match v {
         Value::Null => true,
         Value::String(s) => s.is_empty(),
-        Value::Bool(b) => !b,
-        Value::Number(n) => n.as_f64() == Some(0.0),
-        Value::Array(a) => a.is_empty(),
-        Value::Object(o) => o.is_empty(),
+        Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => false,
     }
 }
 
@@ -206,8 +205,8 @@ mod tests {
             "projets": m.join("Studio-VerdierCAM/YouTube/Gnome").to_string_lossy(),
             "fiches": {
                 ancien("Copies d'écran/2026-12-05 06-11-29.mp4"): {"titre": "Usiner une porte", "youtube_id": "abc", "projet": m.join("Studio-VerdierCAM/YouTube/Gnome/gnome.monteur").to_string_lossy()},
-                ancien("Copies d'écran/2026-12-06 07-15-30.mp4"): {"titre": "", "ligne1": "ancienne ligne", "temps": 4.5},
-                cle(&autre): {"titre": "Titre neuf", "ligne1": ""},
+                ancien("Copies d'écran/2026-12-06 07-15-30.mp4"): {"titre": "", "ligne1": "ancienne ligne", "temps": 4.5, "ignoree": true, "vignette_ns": 12, "cadre": [0, 0, 640, 360], "sous_titre": "ancien"},
+                cle(&autre): {"titre": "Titre neuf", "ligne1": "", "temps": 0, "ignoree": false, "cadre": null},
                 ancien("Projets/Porte/porte.mp4"): {"titre": "Porte"},
                 ancien("Copies d'écran/disparue.mp4"): {"titre": "Partie"},
                 "/ailleurs/x.mp4": {"titre": "Ailleurs"}
@@ -231,7 +230,11 @@ mod tests {
         assert_eq!(f[cle(&prise)]["projet"], projet.as_str(), "le projet de la fiche suit, par le lien de Studio-VerdierCAM");
         assert_eq!(f[cle(&autre)]["titre"], "Titre neuf", "réunies : la fiche sous le nouveau chemin d'abord");
         assert_eq!(f[cle(&autre)]["ligne1"], "ancienne ligne", "réunies : rien de perdu");
-        assert_eq!(f[cle(&autre)]["temps"], 4.5);
+        assert_eq!(f[cle(&autre)]["sous_titre"], "ancien", "réunies : une clé absente de la neuve, complétée");
+        assert_eq!(f[cle(&autre)]["cadre"], serde_json::json!([0, 0, 640, 360]), "réunies : un cadre pas choisi dans la neuve, complété");
+        assert_eq!(f[cle(&autre)]["temps"], 0, "réunies : un nombre de la neuve est gardé, même zéro");
+        assert_eq!(f[cle(&autre)]["ignoree"], false, "réunies : un booléen de la neuve est gardé, même faux");
+        assert_eq!(f[cle(&autre)]["vignette_ns"], 12, "réunies : un nombre absent de la neuve, complété");
         assert_eq!(f[cle(&n.join("Montages/Porte/porte.mp4"))]["titre"], "Porte");
         assert_eq!(f[ancien("Copies d'écran/disparue.mp4")]["titre"], "Partie", "pas de fichier à la nouvelle place : gardée telle quelle");
         assert_eq!(f["/ailleurs/x.mp4"]["titre"], "Ailleurs");
