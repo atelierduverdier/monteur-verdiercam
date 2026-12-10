@@ -80,6 +80,16 @@ contrôles liste désormais des modes de webcam comme le vrai.
 - `preparation_comme_le_monteur1` (noyau) échoue dans un arbre de travail git : `reference.json` contient en dur le
   chemin du dépôt principal. Il ne passe que dans `/home/christophe/Projets/logiciels/monteur-rs`.
 
+**Relecture de l'orchestrateur (10/12/2026)** :
+
+- La veille de la boîte de KDE qui ne vient pas (27/11) ne regardait que le texte du message : en fenêtre seule,
+  elle ne se déclenchait plus. Elle porte sur la capture (`Capture::boite_kde_en_retard`) ; contrôle
+  `la_boite_de_kde_qui_ne_vient_pas_se_dit_en_fenetre_seule`, saboté rouge.
+- Fenêtre seule avec deux écrans : le journal brut garde les gestes de la 3D à côté (`dans`) et les lignes `ecran`,
+  et la préparation s'en servait (`analyse::lire_gestes`) : un clic dans la 3D devenait un zoom sur la fenêtre
+  principale. Ils sont ignorés (`d_une_autre_fenetre`) ; un journal traduit n'a plus de `dans`, rien n'en est retiré.
+  Contrôle noyau `les_gestes_de_l_autre_fenetre_sont_ignores`, saboté rouge.
+
 ## À vérifier devant l'écran
 
 Une vraie prise en « Fenêtre seule » avec une fenêtre posée par-dessus VerdierCAM : elle ne doit pas se voir. Ça

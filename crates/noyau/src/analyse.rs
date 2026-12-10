@@ -116,6 +116,16 @@ fn mots(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// D'UNE AUTRE FENÊTRE QUE CELLE FILMÉE (10/12/2026, `docs/chantiers/fenetre-ou-ecran.md`). Avec deux écrans, VerdierCAM
+/// note aussi les gestes faits dans sa 3D à côté (`dans`), dans le repère de cette fenêtre, et des lignes `ecran`. Une
+/// prise de sa seule fenêtre (« Fenêtre seule », ou le portail) lit le journal brut : un clic dans la 3D y deviendrait
+/// un zoom sur la fenêtre principale, et une ligne `taille` de la 3D en changerait le repère. Ils sont ignorés. Un
+/// journal traduit (deux écrans, écran entier, `ecrans`) n'a plus de `dans` : rien n'en est retiré.
+fn d_une_autre_fenetre(e: &Map<String, Value>) -> bool {
+    e.get("type").and_then(Value::as_str) == Some("ecran")
+        || e.get("dans").and_then(Value::as_str).is_some_and(|d| !d.is_empty() && d != crate::ecrans::PRINCIPALE)
+}
+
 /// La taille dans laquelle sont exprimées les coordonnées du journal. VerdierCAM 0.99.446 et
 /// 0.99.447 annonçaient la taille demandée au lancement, pas celle de la fenêtre agrandie : leurs
 /// coordonnées dépassent la taille annoncée. On prend alors celle de la vidéo.
@@ -125,11 +135,11 @@ fn taille_reelle(journal: &Journal, video_l: f64, video_h: f64) -> (f64, f64) {
     if l == 0.0 || h == 0.0 {
         return (video_l, video_h);
     }
-    if journal.evenements.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("taille")) {
+    if journal.evenements.iter().filter(|e| !d_une_autre_fenetre(e)).any(|e| e.get("type").and_then(Value::as_str) == Some("taille")) {
         return (l, h);
     }
     let (mut max_x, mut max_y) = (0.0f64, 0.0f64);
-    for e in &journal.evenements {
+    for e in journal.evenements.iter().filter(|e| !d_une_autre_fenetre(e)) {
         if let Some(x) = nombre(e, "x") {
             max_x = max_x.max(x);
             max_y = max_y.max(nombre(e, "y").unwrap_or(0.0));
@@ -161,7 +171,7 @@ pub fn lire_gestes(journal: &Journal, decalage: f64, video_l: f64, video_h: f64)
     let (mut l, mut h) = cadre(tl, th, video_l, video_h);
     let mut g = Gestes::default();
     let mut fenetre: Option<Rect> = None;
-    for e in &journal.evenements {
+    for e in journal.evenements.iter().filter(|e| !d_une_autre_fenetre(e)) {
         let t = nombre(e, "t").unwrap_or(0.0) / 1000.0 + decalage;
         let typ = e.get("type").and_then(Value::as_str).unwrap_or("");
         if typ == "taille" {
@@ -605,6 +615,7 @@ pub fn instants_actifs(journal: &Journal, decalage: f64, gestes_seuls: bool) -> 
     journal
         .evenements
         .iter()
+        .filter(|e| !d_une_autre_fenetre(e))
         .filter(|e| e.get("type").and_then(Value::as_str).is_some_and(|t| types.contains(&t)))
         .map(|e| nombre(e, "t").unwrap_or(0.0) / 1000.0 + decalage)
         .collect()
@@ -734,5 +745,34 @@ mod tests {
             json!({"t": 2000, "type": "relache", "x": 900.0, "y": 500.0, "bouton": "droit"}),
         ]);
         assert!(!lire_gestes(&j, 0.0, 1000.0, 1000.0).gestes[0].glisse);
+    }
+
+    /// FENÊTRE SEULE AVEC DEUX ÉCRANS (10/12/2026) : le journal brut d'une prise de la seule fenêtre principale garde les
+    /// gestes de la 3D à côté (`dans`) et les lignes `ecran`. Ni zoom, ni clic, ni repère changé, ni instant actif n'en
+    /// viennent ; un journal traduit, sans `dans`, garde tout.
+    #[test]
+    fn les_gestes_de_l_autre_fenetre_sont_ignores() {
+        use serde_json::json;
+        let j = journal(&[
+            json!({"t": 0, "type": "ecran", "fenetre": "principale", "nom": "DP-1"}),
+            json!({"t": 100, "type": "ecran", "fenetre": "a_cote", "nom": "HDMI-A-1"}),
+            json!({"t": 1000, "type": "clic", "x": 200.0, "y": 300.0, "bouton": "gauche"}),
+            json!({"t": 1100, "type": "relache", "x": 200.0, "y": 300.0, "bouton": "gauche"}),
+            json!({"t": 2000, "type": "taille", "l_px": 400, "h_px": 200, "dans": "a_cote"}),
+            json!({"t": 3000, "type": "clic", "x": 350.0, "y": 150.0, "bouton": "gauche", "dans": "a_cote"}),
+            json!({"t": 3100, "type": "relache", "x": 350.0, "y": 150.0, "bouton": "gauche", "dans": "a_cote"}),
+            json!({"t": 4000, "type": "saisie", "x": 600.0, "y": 700.0, "dans": "principale"}),
+        ]);
+        let g = lire_gestes(&j, 0.0, 1000.0, 1000.0);
+        let places: Vec<(f64, f64, f64)> = g.gestes.iter().map(|g| (g.t, g.x, g.y)).collect();
+        assert_eq!(places, [(1.0, 0.2, 0.3), (4.0, 0.6, 0.7)], "la 3D ni sa taille n'y sont pour rien");
+        assert_eq!(instants_actifs(&j, 0.0, true), [1.0, 1.1, 4.0]);
+        // Le même journal traduit (sans `dans`) : tout compte.
+        let mut traduit = j.clone();
+        traduit.evenements.iter_mut().for_each(|e| {
+            e.remove("dans");
+        });
+        traduit.evenements.retain(|e| e.get("type").and_then(Value::as_str) != Some("taille"));
+        assert_eq!(lire_gestes(&traduit, 0.0, 1000.0, 1000.0).gestes.len(), 3);
     }
 }
