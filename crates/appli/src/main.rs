@@ -393,6 +393,8 @@ fn ce_qui_est_filme(fenetre_seule: bool) -> &'static str {
 #[derive(Clone, Copy, Debug)]
 struct Devine {
     ouvert: Option<bool>,
+    /// Les VerdierCAM ouverts : plusieurs, la fenêtre seule ne filme pas (`capture::plusieurs_verdiercam`).
+    instances: usize,
     ecrans: usize,
     trouve: bool,
     fenetre_gardee: bool,
@@ -400,6 +402,9 @@ struct Devine {
 
 fn ligne_filmer(d: Devine, fenetre_seule: bool) -> String {
     let quoi = ce_qui_est_filme(fenetre_seule);
+    if fenetre_seule && !cfg!(windows) && d.instances >= 2 {
+        return format!("{} VerdierCAM ouverts : en fenêtre seule, ferme ceux dont tu ne te sers pas (ou Écran entier)", d.instances);
+    }
     let suite = match () {
         _ if fenetre_seule && !cfg!(windows) && !d.fenetre_gardee => " · la première fois, KDE demande quelle fenêtre".to_string(),
         _ if !fenetre_seule && d.ecrans >= 2 => format!(" · {} écrans : la vidéo suivra ta souris", d.ecrans),
@@ -416,8 +421,10 @@ fn ligne_filmer(d: Devine, fenetre_seule: bool) -> String {
 /// Ce que Filmer va faire, lu sur ce poste. Lent (l'enregistreur liste les écrans) : appelé en fond.
 #[cfg(not(windows))]
 fn deviner_filmer(gestes: &Path) -> Devine {
+    let ouvert = noyau::systeme::verdiercam_ouvert(gestes);
     Devine {
-        ouvert: noyau::systeme::verdiercam_ouvert(gestes).map(|o| o.note),
+        ouvert: ouvert.map(|o| o.note),
+        instances: ouvert.map_or(0, |o| o.nombre),
         ecrans: capture::ecrans_branches().len(),
         trouve: noyau::systeme::verdiercam().exists(),
         fenetre_gardee: chemin_jeton_verdiercam().exists(),
@@ -428,7 +435,7 @@ fn deviner_filmer(gestes: &Path) -> Devine {
 #[cfg(windows)]
 fn deviner_filmer(_gestes: &Path) -> Devine {
     let ouvert = capture::fenetre_du_programme(&nom_verdiercam()).map(|_| false);
-    Devine { ouvert, ecrans: 1, trouve: noyau::systeme::verdiercam().exists(), fenetre_gardee: true }
+    Devine { ouvert, instances: 1, ecrans: 1, trouve: noyau::systeme::verdiercam().exists(), fenetre_gardee: true }
 }
 
 /// Le choix « Fenêtre seule » gardé (Linux) ; la première fois, l'écran entier. Sous Windows, toujours la fenêtre.
@@ -593,6 +600,8 @@ const MESSAGE_CHOISIR_FENETRE: &str = "Choisis la fenêtre à filmer.";
 /// Sous Linux, au bout de ce temps sans fenêtre choisie, le message dit que la boîte de choix vient de KDE.
 #[cfg(not(windows))]
 const ATTENTE_BOITE_KDE: f64 = 12.0;
+#[cfg(not(windows))]
+const MESSAGE_IMAGE_FIGEE: &str = "L'image filmée ne bouge pas alors que tu travailles dans VerdierCAM : ce n'est sans doute pas la bonne fenêtre (un autre VerdierCAM ouvert, caché ?). Arrête la prise, ferme les VerdierCAM dont tu ne te sers pas, puis Filmer.";
 #[cfg(not(windows))]
 const MESSAGE_BOITE_KDE: &str = "Toujours pas de boîte pour choisir la fenêtre ? Elle vient de KDE : après une mise à jour, \
      elle peut ne plus s'ouvrir tant qu'on n'a pas redémarré la session. « Annuler le choix », puis redémarre.";
@@ -1560,15 +1569,25 @@ impl Monteur {
         let dossier = self.dossier.chemin.clone();
         let cadrage = if self.fenetre_seule { capture::Cadrage::FenetreSeule } else { capture::Cadrage::EcranEntier };
         let premiere_fois = !chemin_jeton_verdiercam().exists();
-        match capture::filmer_verdiercam(&dossier, cadrage, &chemin_jeton_verdiercam(), true) {
-            Ok((c, filme)) => {
+        let gestes = chemin_fiches().with_file_name("gestes");
+        let instances = noyau::systeme::verdiercam_ouvert(&gestes).map_or(0, |o| o.nombre);
+        match capture::filmer_verdiercam(&dossier, cadrage, &chemin_jeton_verdiercam(), instances, true) {
+            Ok((mut c, filme)) => {
+                // L'image figée alors qu'on travaille dans VerdierCAM se dit pendant la prise (10/12/2026).
+                c.veiller_l_image(gestes);
                 self.capture = Some(c);
                 self.capture_simple = false;
                 self.raccourci.get_or_insert_with(raccourci::lancer);
                 self.lancer_webcam(&dossier);
                 self.message = message_filmer_verdiercam(&filme, self.fenetre_seule, premiere_fois);
             }
-            Err(e) => self.message = e,
+            Err(e) => {
+                // Le bouton du nanoKONTROL2 filme aussi, la fenêtre du Monteur cachée : la notification le dit.
+                if instances >= 2 && self.fenetre_seule {
+                    notification::montrer("Rien n'est filmé", &e);
+                }
+                self.message = e;
+            }
         }
     }
 
@@ -1743,6 +1762,13 @@ impl Monteur {
         #[cfg(not(windows))]
         if self.capture.as_mut().is_some_and(|c| c.boite_kde_en_retard(ATTENTE_BOITE_KDE)) {
             self.message = MESSAGE_BOITE_KDE.into();
+        }
+        // L'IMAGE FIGÉE PENDANT LA PRISE (10/12/2026, deuxième essai de Christophe : 75 et 221 s figées, rien ne l'a
+        // dit). La fenêtre du Monteur est souvent cachée pendant qu'on filme : la notification muette le dit.
+        #[cfg(not(windows))]
+        if self.capture.as_mut().is_some_and(capture::Capture::image_figee) {
+            self.message = MESSAGE_IMAGE_FIGEE.into();
+            notification::montrer("La prise est figée", MESSAGE_IMAGE_FIGEE);
         }
         if self.capture.is_some() {
             self.suivre_demande_journal();
@@ -3792,7 +3818,7 @@ exit 1
     /// fenêtre seule ou l'écran entier (`docs/chantiers/fenetre-ou-ecran.md`).
     #[test]
     fn la_ligne_de_filmer_dit_le_bon_cas() {
-        let d = |ouvert, ecrans, trouve| Devine { ouvert, ecrans, trouve, fenetre_gardee: true };
+        let d = |ouvert, ecrans, trouve| Devine { ouvert, instances: 1, ecrans, trouve, fenetre_gardee: true };
         let (e, f) = (ce_qui_est_filme(false), ce_qui_est_filme(true));
         if cfg!(windows) {
             assert_eq!((e, f), ("sa fenêtre", "sa fenêtre"));
@@ -3813,5 +3839,10 @@ exit 1
         let premiere = ligne_filmer(Devine { fenetre_gardee: false, ..d(None, 1, true) }, true);
         assert_eq!(premiere.contains("la première fois, KDE demande quelle fenêtre"), !cfg!(windows), "{premiere}");
         assert!(!ligne_filmer(Devine { fenetre_gardee: false, ..d(None, 1, true) }, false).contains("KDE"));
+        // Plusieurs VerdierCAM ouverts (10/12/2026) : en fenêtre seule, la ligne dit de fermer les autres ; l'écran
+        // entier n'en dit rien.
+        let trois = Devine { instances: 3, ..d(Some(true), 1, true) };
+        assert_eq!(ligne_filmer(trois, true).starts_with("3 VerdierCAM ouverts : en fenêtre seule, ferme"), !cfg!(windows), "{}", ligne_filmer(trois, true));
+        assert_eq!(ligne_filmer(trois, false), format!("VerdierCAM ouvert : {e}, gestes notés"));
     }
 }

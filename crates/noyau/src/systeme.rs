@@ -158,6 +158,9 @@ pub struct VerdierCamOuvert {
     /// Celui qui note ses gestes, ou le seul ouvert ; `None` quand plusieurs ne notent rien (la demande va alors à tous,
     /// chacun écrit dans son fichier).
     pub pid: Option<u32>,
+    /// Combien de VerdierCAM sont ouverts. Plusieurs : la fenêtre seule ne sait pas lequel filmer (10/12/2026,
+    /// `docs/chantiers/fenetre-ou-ecran.md`).
+    pub nombre: usize,
 }
 
 /// UN VERDIERCAM DÉJÀ OUVERT (25/11/2026). Filmer VerdierCAM le relançait toujours, et Christophe, qui l'a souvent
@@ -202,7 +205,7 @@ fn verdiercam_ouvert_dans(proc: &Path, gestes: &Path) -> Option<VerdierCamOuvert
     }
     let notant = trouves.iter().find(|t| t.1).map(|t| t.0);
     let seul = (trouves.len() == 1).then(|| trouves[0].0);
-    Some(VerdierCamOuvert { note: notant.is_some(), pid: notant.or(seul) })
+    Some(VerdierCamOuvert { note: notant.is_some(), pid: notant.or(seul), nombre: trouves.len() })
 }
 
 #[cfg(test)]
@@ -332,12 +335,12 @@ mod tests {
         std::fs::create_dir_all(d.join("self")).unwrap();
         assert_eq!(verdiercam_ouvert_dans(&d, gestes), None, "ni un autre programme, ni une capture d'essai");
         processus("14", "/tmp/.mount_Verdi/usr/bin/verdiercam", b"verdiercam\0", b"HOME=/maison\0");
-        let ouvert = |note, pid| Some(VerdierCamOuvert { note, pid });
-        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(false, Some(14)), "ouvert à la main : pas de journal ; le seul, visé");
+        let ouvert = |note, pid, nombre| Some(VerdierCamOuvert { note, pid, nombre });
+        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(false, Some(14), 1), "ouvert à la main : pas de journal ; le seul, visé");
         processus("16", "/opt/verdiercam", b"verdiercam\0", b"");
-        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(false, None), "deux à la main : on ne sait pas lequel");
+        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(false, None, 2), "deux à la main : on ne sait pas lequel");
         processus("15", "/build/src/app/verdiercam (deleted)", b"verdiercam\0", b"HOME=/maison\0VCAM_JOURNAL_VIDEO=/maison/.local/share/monteur/gestes\0");
-        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(true, Some(15)), "lancé par le Monteur : ses gestes sont notés");
+        assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(true, Some(15), 3), "lancé par le Monteur : ses gestes sont notés ; trois comptés");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

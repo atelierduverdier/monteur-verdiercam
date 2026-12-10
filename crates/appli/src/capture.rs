@@ -78,6 +78,98 @@ pub struct Capture {
     suivi: Option<SuiviPlace>,
     /// La boîte de KDE qui ne vient pas : déjà dite pour cette prise.
     boite_kde_dite: bool,
+    /// L'image regardée pendant la prise : figée alors que les gestes arrivent ?
+    veille: Option<VeilleImage>,
+    /// L'image est figée : à dire une fois.
+    figee_a_dire: bool,
+}
+
+/// L'IMAGE FIGÉE, VUE PENDANT LA PRISE (10/12/2026, deuxième essai de Christophe : deux prises figées de la première à
+/// la dernière image, 75 et 221 s, sans que rien ne le dise). L'enregistreur écrit son MP4 par fragments
+/// (`+hybrid_fragmented`, une image clé toutes les 2 s environ) : la prise se lit pendant qu'elle s'écrit. Mesuré le
+/// 10/12 sur ce poste, l'écran filmé : lisible après 2 à 4 s. Ses lignes « damage fps » n'en disent rien (sur un écran,
+/// toujours égales à « update fps »). Alors, de temps en temps au début de la prise, les images clés de la vidéo
+/// partielle sont relues en petit et en gris ; et le dossier des gestes dit si l'on travaille dans VerdierCAM (ses
+/// journaux grandissent, souris comprise). Image immobile et gestes qui arrivent : la prise filme autre chose que ce
+/// qu'on fait.
+struct VeilleImage {
+    gestes: PathBuf,
+    /// Le premier regard, après ce temps filmé, puis un regard tous les `pas`, jusqu'à `fin`.
+    premier: Duration,
+    pas: Duration,
+    fin: Duration,
+    /// La taille des journaux de gestes au début de la prise.
+    gestes_au_debut: Option<u64>,
+    prochain: Option<Instant>,
+    regard: Option<Receiver<Vec<usize>>>,
+    finie: bool,
+}
+
+/// La taille des images relues : 160 × 100, en gris.
+const REGARD_L: usize = 160;
+const REGARD_H: usize = 100;
+/// Un point a changé d'une image clé à la suivante au-delà de cet écart (0–255). Le bruit de l'encodeur sur une image
+/// immobile reste de quelques niveaux ; le curseur qui se déplace sur la fenêtre filmée change quelques points de
+/// bien plus.
+const ECART_NET: u8 = 24;
+
+/// Ce qu'un regard sur la prise conclut.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Regard {
+    /// Pas encore assez d'images, ou rien ne se passe dans VerdierCAM : on regardera encore.
+    Attendre,
+    /// L'image bouge : la prise filme bien quelque chose de vivant.
+    Bouge,
+    /// L'image n'a pas bougé alors que les gestes arrivent.
+    Figee,
+}
+
+/// `changements` : les points nettement changés d'une image clé à la suivante, depuis le début de la prise ;
+/// `gestes_arrives` : les journaux de VerdierCAM ont grandi depuis le début. Quatre images clés au moins pour juger
+/// (6 s environ).
+pub fn regarder(changements: &[usize], gestes_arrives: bool) -> Regard {
+    if changements.len() < 3 {
+        Regard::Attendre
+    } else if changements.iter().any(|&n| n > 0) {
+        Regard::Bouge
+    } else if gestes_arrives {
+        Regard::Figee
+    } else {
+        Regard::Attendre
+    }
+}
+
+/// Les points nettement changés d'une image à la suivante, dans des images grises de `REGARD_L` × `REGARD_H` mises bout
+/// à bout.
+pub fn changements(octets: &[u8]) -> Vec<usize> {
+    let taille = REGARD_L * REGARD_H;
+    let images: Vec<&[u8]> = octets.chunks_exact(taille).collect();
+    images.windows(2).map(|p| p[0].iter().zip(p[1]).filter(|(a, b)| a.abs_diff(**b) > ECART_NET).count()).collect()
+}
+
+/// La taille de tous les journaux de gestes du dossier : elle grandit quand on travaille dans VerdierCAM.
+fn taille_des_gestes(gestes: &Path) -> u64 {
+    std::fs::read_dir(gestes)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("gestes ") && n.ends_with(".jsonl")))
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// Les changements entre les images clés de la vidéo partielle ; vide si elle ne se lit pas encore.
+fn changements_de(video: &Path) -> Vec<usize> {
+    noyau::systeme::commande("ffmpeg")
+        .args(["-v", "error", "-skip_frame", "nokey", "-i"])
+        .arg(video)
+        .args(["-an", "-fps_mode", "passthrough", "-vf", &format!("scale={REGARD_L}:{REGARD_H},format=gray"), "-f", "rawvideo", "-"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map(|s| changements(&s.stdout))
+        .unwrap_or_default()
 }
 
 /// Un écran filmé en plus du premier : sans son, collé à l'arrêt.
@@ -226,7 +318,7 @@ impl Capture {
                 }
             });
         }
-        Ok(Self { enfant, partiel, dossier: dossier.to_path_buf(), micro: media::sons::Micro::lancer(SEUIL_MUET), decompte: None, decale: 0.0, avec_decompte, debut: None, lancee: Instant::now(), duree: None, stoppee: false, arret: None, relances: 0, fini: false, derniere_ligne, travail: None, premier: None, autres: Vec::new(), suivi: None, boite_kde_dite: false })
+        Ok(Self { enfant, partiel, dossier: dossier.to_path_buf(), micro: media::sons::Micro::lancer(SEUIL_MUET), decompte: None, decale: 0.0, avec_decompte, debut: None, lancee: Instant::now(), duree: None, stoppee: false, arret: None, relances: 0, fini: false, derniere_ligne, travail: None, premier: None, autres: Vec::new(), suivi: None, boite_kde_dite: false, veille: None, figee_a_dire: false })
     }
 
     /// Le même signal à tous les enregistreurs.
@@ -267,6 +359,53 @@ impl Capture {
         let en_retard = self.attente_du_choix().is_some_and(|s| s >= seuil);
         self.boite_kde_dite = en_retard;
         en_retard
+    }
+
+    /// Regarder l'image au début de la prise : figée alors que les gestes de VerdierCAM arrivent dans `gestes`, elle se
+    /// dit (`image_figee`). Le premier regard à 8 s de prise, puis toutes les 5 s, jusqu'à 60 s.
+    pub fn veiller_l_image(&mut self, gestes: PathBuf) {
+        self.veiller_l_image_avec(gestes, Duration::from_secs(8), Duration::from_secs(5), Duration::from_secs(60));
+    }
+
+    fn veiller_l_image_avec(&mut self, gestes: PathBuf, premier: Duration, pas: Duration, fin: Duration) {
+        self.veille = Some(VeilleImage { gestes, premier, pas, fin, gestes_au_debut: None, prochain: None, regard: None, finie: false });
+    }
+
+    /// L'image de la prise est figée alors qu'on travaille dans VerdierCAM : vrai une seule fois.
+    pub fn image_figee(&mut self) -> bool {
+        std::mem::take(&mut self.figee_a_dire)
+    }
+
+    /// Un tour de la veille de l'image : appelé par `suivre`.
+    fn veiller(&mut self) {
+        let (Some(debut), Some(v)) = (self.debut, self.veille.as_mut()) else { return };
+        if v.finie || self.stoppee {
+            return;
+        }
+        let gestes_au_debut = *v.gestes_au_debut.get_or_insert_with(|| taille_des_gestes(&v.gestes));
+        let prochain = *v.prochain.get_or_insert(debut + v.premier);
+        if let Some(recu) = &v.regard {
+            let Ok(vus) = recu.try_recv() else { return };
+            v.regard = None;
+            match regarder(&vus, taille_des_gestes(&v.gestes) > gestes_au_debut) {
+                Regard::Bouge => v.finie = true,
+                Regard::Figee => {
+                    v.finie = true;
+                    self.figee_a_dire = true;
+                }
+                Regard::Attendre if debut.elapsed() >= v.fin => v.finie = true,
+                Regard::Attendre => v.prochain = Some(Instant::now() + v.pas),
+            }
+            return;
+        }
+        if Instant::now() >= prochain {
+            let (envoi, recu) = mpsc::channel();
+            let partiel = self.partiel.clone();
+            std::thread::spawn(move || {
+                let _ = envoi.send(changements_de(&partiel));
+            });
+            v.regard = Some(recu);
+        }
     }
 
     /// Les secondes filmées ; `None` tant que la fenêtre n'est pas choisie.
@@ -340,6 +479,7 @@ impl Capture {
             self.decale = d.elapsed().as_secs_f64();
             self.debut = Some(Instant::now());
         }
+        self.veiller();
         if let Some(a) = self.arret {
             let ecoule = a.elapsed().as_secs_f64();
             if ecoule >= 3.0 && self.relances == 0 {
@@ -548,11 +688,27 @@ pub fn oublier_un_jeton_du_monteur(jeton: &Path) -> bool {
     std::fs::remove_file(jeton).is_ok()
 }
 
+/// PLUSIEURS VERDIERCAM ET LA FENÊTRE SEULE (10/12/2026, deuxième essai de Christophe : deux prises figées de 75 et
+/// 221 s). Trois VerdierCAM étaient ouverts ; le portail a filmé celui de 16 h 11, caché, que KDE ne redessinait plus,
+/// pendant que Christophe travaillait dans celui de 16 h 34. Pour reprendre une fenêtre, KDE ne garde que son
+/// application et son titre (xdg-desktop-portal-kde, `tryMatchWindows`) : à titre égal, la première de sa liste. Le
+/// jeton ne peut donc pas désigner une instance, et la boîte de KDE les montre sous le même nom. Plutôt que de filmer
+/// au hasard, on ne filme pas, et on dit quoi faire. L'écran entier, lui, montre ce qui est à l'écran.
+pub fn plusieurs_verdiercam(nombre: usize) -> String {
+    format!(
+        "{nombre} VerdierCAM sont ouverts. En « Fenêtre seule », KDE ne sait pas lequel filmer : il peut prendre celui que tu n'utilises pas, et la vidéo reste figée. Ferme ceux dont tu ne te sers pas, ou choisis « Écran entier »."
+    )
+}
+
 /// FILMER VERDIERCAM, SELON LE CADRAGE CHOISI. En écran entier : avec plusieurs écrans, chacun (la souris suivie par
 /// KWin) ; avec un seul, l'écran où KWin voit VerdierCAM, sa place notée pendant la prise ; sans réponse de KWin, le
 /// portail. En fenêtre seule : le portail, quel que soit le nombre d'écrans, et KWin n'est pas interrogé (l'image est
 /// la fenêtre, les gestes y tombent tels que VerdierCAM les note). `jeton` : où le portail garde la fenêtre de VerdierCAM.
-pub fn filmer_verdiercam(dossier: &Path, cadrage: Cadrage, jeton: &Path, avec_decompte: bool) -> Result<(Capture, Filme), String> {
+/// `instances` : les VerdierCAM ouverts ; plusieurs en fenêtre seule, rien n'est filmé (`plusieurs_verdiercam`).
+pub fn filmer_verdiercam(dossier: &Path, cadrage: Cadrage, jeton: &Path, instances: usize, avec_decompte: bool) -> Result<(Capture, Filme), String> {
+    if cadrage == Cadrage::FenetreSeule && instances >= 2 {
+        return Err(plusieurs_verdiercam(instances));
+    }
     if cadrage == Cadrage::EcranEntier {
         let ecrans = ecrans_branches();
         if ecrans.len() >= 2 {
@@ -829,7 +985,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
             std::env::set_var("MONTEUR2_PLACE", &kwin);
         }
         let jeton = dossier.join("portail-verdiercam");
-        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::EcranEntier, &jeton, false).unwrap();
+        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::EcranEntier, &jeton, 1, false).unwrap();
         let fin = filmer_puis_arreter(&mut c, 1.2); // deux ou trois relevés
         unsafe { std::env::remove_var("MONTEUR2_PLACE") };
         let arguments = std::fs::read_to_string(dossier.join("arguments")).unwrap_or_default();
@@ -870,7 +1026,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         }
         assert_eq!(ecrans_branches(), ["DP-1", "DP-2"], "le faux enregistreur liste deux écrans");
         let jeton = dossier.join("portail-verdiercam");
-        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, false).unwrap();
+        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, 1, false).unwrap();
         let fin = filmer_puis_arreter(&mut c, 1.2);
         unsafe { std::env::remove_var("MONTEUR2_PLACE") };
         let arguments = std::fs::read_to_string(dossier.join("arguments")).unwrap_or_default();
@@ -911,7 +1067,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR).
         unsafe { std::env::set_var("MONTEUR2_ECRAN", &faux) };
         let jeton = dossier.join("portail-verdiercam");
-        let (mut portail, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, false).unwrap();
+        let (mut portail, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, 1, false).unwrap();
         let mut ecran = Capture::lancer_ecrans(&dossier, &["DP-1".into()], false).unwrap();
         let tout_de_suite = (portail.boite_kde_en_retard(0.4), ecran.boite_kde_en_retard(0.4));
         std::thread::sleep(Duration::from_millis(600));
@@ -978,7 +1134,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         std::fs::write(&jeton, "HaaXgUhvHnC_HrySPQoMHA").unwrap();
         let garde = (oublier_un_jeton_du_monteur(&jeton), jeton.exists());
         unsafe { std::env::set_var("MONTEUR2_JETON_KDE", &kde_monteur) };
-        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, false).unwrap();
+        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, 1, false).unwrap();
         let oublie = !jeton.exists();
         let fin = filmer_puis_arreter(&mut c, 0.2);
         unsafe { std::env::remove_var("MONTEUR2_JETON_KDE") };
@@ -1001,6 +1157,122 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         let jeton = std::fs::read_to_string(&chemin).expect("pas de jeton de VerdierCAM sur ce poste");
         let donnees = donnees_kde_du_jeton(jeton.trim()).expect("KDE ne répond pas");
         println!("{} octets ; vise le Monteur : {}", donnees.len(), donnees_kde_visent_le_monteur(&donnees));
+    }
+
+    /// PLUSIEURS VERDIERCAM (10/12/2026, deuxième essai de Christophe) : en fenêtre seule, rien n'est filmé et le message
+    /// dit quoi faire ; en écran entier, on filme.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn plusieurs_verdiercam_en_fenetre_seule_rien_n_est_filme() {
+        let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
+        let dossier = std::env::temp_dir().join(format!("monteur-plusieurs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let faux = faux_enregistreur(&dossier, &["DP-1"]);
+        // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR).
+        unsafe { std::env::set_var("MONTEUR2_ECRAN", &faux) };
+        let jeton = dossier.join("portail-verdiercam");
+        let refus = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, 3, false).err();
+        let rien = !dossier.join("arguments").exists();
+        let mut ecran = filmer_verdiercam(&dossier, Cadrage::EcranEntier, &jeton, 3, false).map(|(c, _)| c);
+        if let Ok(c) = &mut ecran {
+            let _ = filmer_puis_arreter(c, 0.2);
+        }
+        let _ = std::fs::remove_dir_all(&dossier);
+        assert_eq!(refus, Some(plusieurs_verdiercam(3)));
+        assert!(rien, "aucun enregistreur lancé");
+        assert!(refus.unwrap().starts_with("3 VerdierCAM sont ouverts."));
+        assert!(ecran.is_ok(), "l'écran entier filme quand même");
+    }
+
+    /// Ce qu'un regard conclut : il faut quatre images clés ; un seul point changé, c'est que ça bouge ; immobile, c'est
+    /// figé seulement si les gestes arrivent.
+    #[test]
+    fn un_regard_sur_l_image() {
+        assert_eq!(regarder(&[0, 0], true), Regard::Attendre, "trop tôt");
+        assert_eq!(regarder(&[0, 0, 1], true), Regard::Bouge);
+        assert_eq!(regarder(&[0, 0, 0], true), Regard::Figee);
+        assert_eq!(regarder(&[0, 0, 0, 0], false), Regard::Attendre, "on parle sans toucher à VerdierCAM : rien à dire");
+        // Deux images grises : un bruit de quelques niveaux ne compte pas, un point bien changé si.
+        let taille = REGARD_L * REGARD_H;
+        let mut octets = vec![100u8; taille * 3];
+        octets[taille + 5] = 104;
+        octets[2 * taille + 7] = 180;
+        assert_eq!(changements(&octets), [0, 1]);
+    }
+
+    /// Un faux enregistreur qui écrit vraiment sa vidéo pendant la prise, en MP4 par fragments comme le vrai : `source`
+    /// est une entrée lavfi (une couleur : figée ; une mire : vivante).
+    fn faux_enregistreur_vivant(dossier: &Path, source: &str) -> PathBuf {
+        let faux = dossier.join(format!("vivant-{}.sh", source.split(['=', ':']).next().unwrap_or("x")));
+        std::fs::write(
+            &faux,
+            format!(
+                r#"#!/bin/sh
+o=""
+while [ $# -gt 0 ]; do case "$1" in -o) o="$2"; shift;; esac; shift; done
+printf 'x\nx %s\n' "$(date +%s%6N)" > "$o.ts"
+ffmpeg -v error -nostdin -re -f lavfi -i "{source}" -c:v libx264 -g 15 -movflags +hybrid_fragmented -flush_packets 1 -y "$o" &
+p=$!
+trap 'kill -INT $p' INT
+wait $p
+wait $p
+"#
+            ),
+        )
+        .unwrap();
+        Command::new("chmod").arg("+x").arg(&faux).status().unwrap();
+        faux
+    }
+
+    /// Une prise de `faux`, veillée, pendant que le journal de gestes grandit ou non : l'image figée a-t-elle été dite ?
+    fn figee_dite(dossier: &Path, faux: &Path, gestes_qui_arrivent: bool) -> bool {
+        let gestes = dossier.join("gestes");
+        let _ = std::fs::remove_dir_all(&gestes);
+        std::fs::create_dir_all(&gestes).unwrap();
+        let journal = gestes.join("gestes 2026-12-10 16-34-27 pid2531505.jsonl");
+        std::fs::write(&journal, "{\"type\":\"entete\",\"debut_ms\":0}\n").unwrap();
+        // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR).
+        unsafe { std::env::set_var("MONTEUR2_ECRAN", faux) };
+        let mut c = Capture::lancer(dossier, None, false).unwrap();
+        c.veiller_l_image_avec(gestes, Duration::from_secs(3), Duration::from_secs(1), Duration::from_secs(12));
+        let limite = Instant::now() + Duration::from_secs(15);
+        let mut dite = false;
+        let mut n = 0;
+        while !dite && Instant::now() < limite {
+            assert!(c.suivre().is_none());
+            if gestes_qui_arrivent && c.temps().is_some() {
+                n += 1;
+                let mut f = std::fs::OpenOptions::new().append(true).open(&journal).unwrap();
+                std::io::Write::write_all(&mut f, format!("{{\"t\":{n},\"type\":\"clic\",\"x\":10,\"y\":10}}\n").as_bytes()).unwrap();
+            }
+            dite = c.image_figee();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        c.arreter();
+        let limite = Instant::now() + Duration::from_secs(20);
+        while c.suivre().is_none() && Instant::now() < limite {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        dite
+    }
+
+    /// L'IMAGE FIGÉE DITE PENDANT LA PRISE (10/12/2026, deuxième essai de Christophe : deux prises figées, rien ne l'a
+    /// dit). Un faux enregistreur écrit sa vidéo pendant la prise, comme le vrai : figée (une couleur) pendant que les
+    /// gestes arrivent, la veille le dit ; une mire qui bouge, non ; figée sans geste (on parle), non plus.
+    #[test]
+    fn l_image_figee_se_dit_pendant_la_prise() {
+        let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
+        let dossier = std::env::temp_dir().join(format!("monteur-figee-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let figee = faux_enregistreur_vivant(&dossier, "color=c=gray:s=320x200:r=30");
+        let vivante = faux_enregistreur_vivant(&dossier, "testsrc2=s=320x200:r=30");
+        let (a, b, c) = (figee_dite(&dossier, &figee, true), figee_dite(&dossier, &vivante, true), figee_dite(&dossier, &figee, false));
+        let _ = std::fs::remove_dir_all(&dossier);
+        assert!(a, "figée pendant que les gestes arrivent : à dire");
+        assert!(!b, "une image qui bouge : rien à dire");
+        assert!(!c, "figée sans geste : rien à dire");
     }
 
     /// Le choix est gardé d'une prise à l'autre ; la première fois, l'écran entier (rien ne change pour Christophe tant

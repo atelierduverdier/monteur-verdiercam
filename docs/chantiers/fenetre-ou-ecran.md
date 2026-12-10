@@ -101,6 +101,29 @@ identité (en UTF-16, la sérialisation de Qt), il oublie le jeton, la boîte se
 lui) et `le_jeton_qui_filme_le_monteur_est_oublie` (faux KDE `MONTEUR2_JETON_KDE`), sabotés rouges ; à la main,
 `essai_jeton_kde_sur_le_vrai_bureau` a reconnu son jeton (427 octets, vise le Monteur), en lecture seule.
 
+**Deuxième essai de Christophe (10/12/2026, 17 h 02 et 17 h 06)** : deux prises figées de la première à la dernière
+image (75 et 221 s), l'écran d'accueil d'un VerdierCAM de 16 h 11, alors qu'il travaillait dans celui de 16 h 34 ;
+trois VerdierCAM étaient ouverts. Rien ne l'a dit.
+
+- *Pourquoi le mauvais* : pour reprendre une fenêtre, KDE ne garde que son application et son titre
+  (xdg-desktop-portal-kde, `tryMatchWindows`) : à titre égal, la première de sa liste. Le jeton ne peut pas désigner
+  une instance, et la boîte de KDE montre les trois sous le même nom. Oublier le jeton ne suffirait pas ; prévenir
+  sans refuser filmerait quand même au hasard.
+- *Choix* : avec plusieurs VerdierCAM ouverts, la fenêtre seule ne filme rien, la ligne à côté du bouton le dit
+  d'avance, et au clic le message (et une notification, pour le nanoKONTROL2) dit de fermer les autres ou de passer
+  en écran entier. Compté dans `/proc` (`VerdierCamOuvert::nombre`). Contrôle
+  `plusieurs_verdiercam_en_fenetre_seule_rien_n_est_filme`, et la ligne dans `la_ligne_de_filmer_dit_le_bon_cas`.
+- *L'image figée pendant la prise* : l'enregistreur écrit son MP4 par fragments (`+hybrid_fragmented`, vu dans le
+  programme ; mesuré ici, le fichier partiel se lit après 2 à 4 s, une image clé toutes les 2 s). Ses lignes « damage
+  fps » ne servent pas : sur un écran, toujours égales à « update fps ». De 8 à 60 s de prise, toutes les 5 s, les
+  images clés de la vidéo partielle sont relues en 160 × 100 gris ; un point compte s'il change de plus de 24
+  niveaux. Sur ses vraies prises : les deux figées, 0 point changé, écart maximal 0 sur toutes les images clés ; celle
+  de 17 h 14, de 3 à 1 386 points. Image immobile sur quatre images clés et journaux de gestes qui grandissent : la
+  notification muette « La prise est figée » et le message. Contrôles `un_regard_sur_l_image` et
+  `l_image_figee_se_dit_pendant_la_prise` (un faux enregistreur qui écrit sa vidéo en fragments pendant la prise :
+  figée avec gestes, dite ; mire qui bouge, non ; figée sans geste, non). Sabotés, rouges : le refus retiré, la veille
+  débranchée, la ligne muette.
+
 ## À vérifier devant l'écran
 
 Une vraie prise en « Fenêtre seule » avec une fenêtre posée par-dessus VerdierCAM : elle ne doit pas se voir. Ça
