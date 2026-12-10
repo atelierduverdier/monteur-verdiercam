@@ -923,7 +923,7 @@ pub fn monter(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, su
     if !pre.youtube {
         return Ok(compte + ".");
     }
-    ecrire_srt(&noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_SRT_MONTAGE), montage, 0.0, &mut compte)?;
+    ecrire_srt(&noyau::chemin_dans_le_projet(video, &noyau::prereglages::srt_a_part(pre)), montage, 0.0, &mut compte)?;
     let png = noyau::chemin_derive(video, noyau::SUFFIXE_PNG);
     // Le carton « Fait avec VerdierCAM », peint pour l'occasion et effacé après.
     let carton = montage.reglages.carton_fin.then(|| noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_CARTON));

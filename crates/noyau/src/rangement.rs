@@ -52,12 +52,14 @@ impl Place {
 }
 
 /// Les fichiers nommés « <prise><suffixe> » et leur place.
-const PLACES: [(&str, Place); 15] = [
+const PLACES: [(&str, Place); 17] = [
     (crate::SUFFIXE_PNG, Place::YouTube),
     (crate::SUFFIXE_JPG, Place::YouTube),
     (crate::SUFFIXE_MONTEE, Place::YouTube),
     (crate::SUFFIXE_DESCRIPTION, Place::YouTube),
     (crate::SUFFIXE_MONTAGE, Place::YouTube),
+    (crate::SUFFIXE_MONTAGE_1440, Place::YouTube),
+    (crate::SUFFIXE_SRT_MONTAGE_1440, Place::YouTube),
     (crate::SUFFIXE_SRT_MONTAGE, Place::YouTube),
     (crate::SUFFIXE_SRT, Place::YouTube),
     (crate::SUFFIXE_COURT, Place::Reels),
@@ -206,6 +208,8 @@ mod tests {
         assert_eq!(place("2026-12-09 14-40-12 description YouTube.txt"), Place::YouTube);
         assert_eq!(place("2026-12-09 14-40-12 montage YouTube.fr.srt"), Place::YouTube);
         assert_eq!(place("2026-12-09 14-40-12 avec vignette.mp4"), Place::YouTube);
+        assert_eq!(place("2026-12-09 14-40-12 montage YouTube 1440p.mp4"), Place::YouTube);
+        assert_eq!(place("2026-12-09 14-40-12 montage YouTube 1440p.fr.srt"), Place::YouTube);
         assert_eq!(place("2026-12-09 14-40-12 réel 3.mp4"), Place::Reels);
         assert_eq!(place("2026-12-09 14-40-12 court.mp4"), Place::Reels);
         assert_eq!(place("2026-12-09 14-40-12 extrait.gif"), Place::Reels);

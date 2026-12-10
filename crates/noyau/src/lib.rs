@@ -37,20 +37,25 @@ pub const SUFFIXE_PROJET: &str = " montage.json";
 pub const EXTENSION_PROJET: &str = ".monteur";
 pub const SUFFIXE_SRT_MONTAGE: &str = " montage YouTube.fr.srt";
 pub const SUFFIXE_SRT: &str = " avec vignette.fr.srt";
+/// YouTube 1440p a son nom à lui (10/12/2026) : il écrasait le rendu YouTube, sous le même nom.
+pub const SUFFIXE_MONTAGE_1440: &str = " montage YouTube 1440p.mp4";
+pub const SUFFIXE_SRT_MONTAGE_1440: &str = " montage YouTube 1440p.fr.srt";
 /// Fichiers que le Monteur fabrique à partir d'une vidéo : ce ne sont pas des sources.
-pub const SUFFIXES_DERIVES: [&str; 4] = [" avec vignette", " montage YouTube", " court", " brouillon"];
+pub const SUFFIXES_DERIVES: [&str; 5] = [" avec vignette", " montage YouTube", " montage YouTube 1440p", " court", " brouillon"];
 /// Ce qui accompagne une vidéo et part avec elle quand on la range.
 pub const SUFFIXE_COURT: &str = " court.mp4";
 pub const SUFFIXE_BROUILLON: &str = " brouillon.mp4";
 pub const SUFFIXE_GIF: &str = " extrait.gif";
 /// La webcam filmée avec la prise (25/11/2026) : pas une prise à elle seule, elle part avec la sienne.
 pub const SUFFIXE_WEBCAM: &str = " webcam.mkv";
-pub const SUFFIXES_LIES: [&str; 13] = [
+pub const SUFFIXES_LIES: [&str; 15] = [
     SUFFIXE_PNG,
     SUFFIXE_JPG,
     SUFFIXE_MONTEE,
     SUFFIXE_DESCRIPTION,
     SUFFIXE_MONTAGE,
+    SUFFIXE_MONTAGE_1440,
+    SUFFIXE_SRT_MONTAGE_1440,
     SUFFIXE_PROJET,
     EXTENSION_PROJET,
     SUFFIXE_SRT_MONTAGE,
