@@ -1,7 +1,8 @@
 # Fenêtre seule ou écran entier
 
 Page de chantier. Ouvert le 10/12/2026 sur `claude/fenetre-ou-ecran-c24243`, parti de `claude/une-video-un-dossier`
-(c8677d2), la version construite dans la barre des tâches de Christophe.
+(c8677d2), la version construite dans la barre des tâches de Christophe. **Codé le 10/12/2026**, voir « Où on en
+est ». Rien n'est poussé.
 
 Christophe, 10/12/2026, après l'idée 16 (`docs/quinze-idees.md`, l'écran entier filmé pour que le navigateur se
 voie) : « j'avais prévu de mettre mon bloc-notes au-dessus de VerdierCAM, des fois, pour lire ce que j'ai à dire. Mais
@@ -50,7 +51,28 @@ qu'il n'y touche pas.
 3. Les deux choix à côté du bouton, et la ligne qui dit ce qui va être filmé (`ligne_filmer`).
 4. Le mode d'emploi.
 
+## Où on en est (10/12/2026)
+
+| Étape | État | Contrôles (sabotés une fois, rouges) |
+|---|---|---|
+| 1 | commitée | — |
+| 2–3 | commitées ensemble | appli `la_fenetre_seule_passe_par_le_portail` (faux enregistreur à deux écrans, faux KWin `MONTEUR2_PLACE` : un seul enregistreur, `-w portal` et le jeton de VerdierCAM, aucun relevé de place, rien à coller) ; `l_ecran_de_verdiercam_filme_et_sa_place_notee` passe désormais par `filmer_verdiercam` ; `le_cadrage_est_garde` ; `la_ligne_de_filmer_dit_le_bon_cas` étendu (fenêtre seule, deux écrans sans bascule annoncée, la première fois). Sabotés, rouges : le cadrage ignoré, le choix jamais écrit, les deux écrans annoncés en fenêtre seule |
+| 4 | commitée | le mode d'emploi, « Filmer » |
+
+Les deux choix ont été vus dans un KWin virtuel (`outils/voir-fenetre.sh`, déroulé `fenetre_seule; ecran_entier`) :
+l'un sous l'autre à côté du bouton, à sa hauteur ; la ligne change dès le clic, le message le confirme, et le fichier
+`fenetre-seule` paraît et disparaît.
+
+**Trouvé en route, corrigé à part** (commit « Les modes de la webcam ne sont plus pris pour des écrans ») :
+`gpu-screen-recorder --list-capture-options` liste aussi chaque mode de la webcam (`/dev/video0|2304x1536@2hz|yuyv`,
+129 lignes avec la C920 de l'atelier). `ecrans_branches` les comptait comme des écrans : la ligne annonçait
+« 129 écrans », et Filmer en écran entier, webcam branchée, aurait lancé un enregistreur par ligne. Ce défaut date
+des deux écrans (07/12/2026) et il est dans `claude/une-video-un-dossier`, la version de la barre des tâches. Le faux enregistreur des
+contrôles liste désormais des modes de webcam comme le vrai.
+
 ## À vérifier devant l'écran
 
 Une vraie prise en « Fenêtre seule » avec une fenêtre posée par-dessus VerdierCAM : elle ne doit pas se voir. Ça
 demande quelqu'un devant l'écran (le dialogue de KDE la première fois, puis la vidéo à regarder).
+
+Et une vraie prise en « Écran entier », la webcam branchée : un seul écran filmé (DP-1), la ligne sans « écrans ».
