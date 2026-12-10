@@ -1,6 +1,7 @@
 # Une vidéo, un dossier
 
-Page de chantier, **à valider par Christophe avant tout code**. Rien n'est codé. Aucun fichier de vidéo n'a été déplacé.
+Page de chantier. **Validée le 10/12/2026** : les trois choix ont été décidés pour Christophe par l'orchestrateur, voir
+« Les décisions ». Rien n'est codé : le code attend sa place. Aucun fichier de vidéo n'a été déplacé.
 
 Christophe, 09/12/2026 : « Pour le monteur, niveau amélioration, il faudrait quelque chose qui organise très bien les
 répertoires où je fais mes vidéos, avec les sous-titres, les vignettes et tout le reste, bien classé au même endroit
@@ -47,7 +48,8 @@ les sous-titres sont souvent écrits avant.
 - Une prise de Copies d'écran part dans un dossier neuf de Vidéos › Projets, avec tout ce qui l'accompagne déjà (le
   déplacement d'aujourd'hui, `videos::deplacer` : rien n'est écrasé, la fiche suit).
 - Le message le dit : « Rangée dans Projets › 2026-12-09 Gnome recto verso. » Un bouton **Remettre dans Copies d'écran**
-  la remet comme avant, tant qu'on n'a rien fait d'autre.
+  la remet comme avant, avec tous ses fichiers. Il reste là ensuite, dans le menu de la prise : un déplacement se défait
+  toujours.
 
 **Le nom du dossier** : la date de la prise, puis le titre.
 
@@ -157,39 +159,50 @@ côté de la prise hors du dossier du projet.
 
 ### 4. Les vidéos déjà faites
 
-Elles ne bougent pas d'elles-mêmes. Selon la réponse à la première question, il y aurait un **« Remettre en ordre »**,
-vidéo par vidéo :
+Elles ne sont **jamais rangées en masse**, ni d'elles-mêmes. Sur une prise ancienne de la liste (une prise de Copies
+d'écran qui a déjà des fichiers liés : une vignette, un montage, un rendu), le Monteur propose **« Ranger cette vidéo
+dans son dossier »**, une vidéo à la fois :
 
-- le Monteur liste les prises de Copies d'écran qui ont des fichiers liés (une vignette, un montage, un rendu) ;
-- pour chacune, il montre ce qui partirait et où : « 9 fichiers → Projets › 2026-12-09 Gnome recto verso » ;
-- rien ne bouge sans un clic sur **cette** vidéo ;
+- une confirmation dit ce qui part et où, fichier par fichier : « 9 fichiers → Projets › 2026-12-09 Gnome recto
+  verso », avec la liste et le sous-dossier de chacun ;
+- rien ne bouge sans ce oui, pour **cette** vidéo ;
 - rien n'est écrasé ni effacé : un fichier qui ne trouve pas sa place reste où il est, et le Monteur le dit ;
+- le déplacement se défait : « Remettre dans Copies d'écran » remet chaque fichier là où il était ;
 - ce qui est hors de Copies d'écran n'est pas touché (`~/.cache/montage-gnome/` par exemple).
 
 ### 5. Le Monteur 1
 
 Un projet était jusqu'ici « simplement un dossier », que le Monteur 1 ouvrait aussi (`noyau/src/projets.rs:1-4`). Avec
-des sous-dossiers, le Monteur 1 ne retrouverait plus la vignette ni les rendus. Si le Monteur 1 ne sert plus, rien à
-faire. Sinon, il faudrait le dire, et on garderait un dossier à plat.
+des sous-dossiers, le Monteur 1 ne retrouve plus la vignette ni les rendus. **Le Monteur 1 n'est plus suivi pour les
+nouveaux projets**, et rien n'est fait pour lui. Un projet d'avant reste lisible par le Monteur 2 : il cherche un
+fichier à son ancienne place quand la nouvelle est vide.
 
-## Les questions pour Christophe
+## Les décisions
 
-1. **Les vidéos déjà faites** : je range seulement les vidéos à venir ? Ou je propose aussi de remettre en ordre
-   celles qui existent, une par une, avec ton accord pour chacune ? Rien ne serait jamais déplacé sans toi.
-2. **Le dossier racine** : Vidéos › Projets (là où vont déjà les projets) ? Vidéos › YouTube (l'ancien rangement du
-   Monteur 1) ? Ou un autre ?
-3. **Les sous-dossiers** : ceux du point 2 (`YouTube/`, `Réels/`, `Brouillons/`, `Monteur/`) ? Ou tout à plat dans le
-   dossier de la vidéo, comme aujourd'hui mais rangé ? Et le Monteur 1 sert-il encore ?
+Christophe, 10/12/2026, à qui les trois questions ont été posées : « Tu ferais quoi, toi ? J'en sais rien. Moi, pour
+l'instant, je fais pas beaucoup de vidéos ». Les trois choix ont donc été **décidés pour Christophe par
+l'orchestrateur** :
 
-## Les étapes, une fois la page validée
+1. **Les vidéos à venir sont rangées d'office**, au premier « Préparer le montage ». Les anciennes ne sont jamais
+   rangées en masse : « Ranger cette vidéo dans son dossier », une à la fois, avec une confirmation qui dit ce qui part
+   où (point 4). Rien n'est jamais effacé ni écrasé, et un déplacement se défait (« Remettre dans Copies d'écran »).
+2. **Le dossier racine est Vidéos › Projets**, celui des projets d'aujourd'hui.
+3. **Les sous-dossiers du point 2** (`YouTube/`, `Réels/`, `Brouillons/`, `Monteur/`, avec `Vidéos importées/` et
+   `écrans/`). Le Monteur 1 n'est plus suivi pour les nouveaux projets (point 5).
+
+S'y ajoutent deux corrections vues en chemin : YouTube 1440p à son propre nom (il écrasait le rendu YouTube), et le
+journal des gestes de VerdierCAM copié dans le projet.
+
+## Les étapes
 
 Une étape = un commit, chacune avec son contrôle saboté une fois.
 
 1. `chemin_dans_le_projet` : une seule fonction dit où va chaque fichier. Tous les endroits du tableau A passent par
    elle. La lecture garde l'ancienne place en repli : un projet d'avant s'ouvre toujours.
-2. La prise devient un projet au premier « Préparer le montage », et peut être remise dans Copies d'écran.
+2. La prise devient un projet au premier « Préparer le montage ». « Remettre dans Copies d'écran » défait le
+   déplacement, fichier par fichier.
 3. Le nom du dossier proposé quand le titre s'écrit.
 4. Le journal brut de VerdierCAM copié dans le projet.
 5. YouTube 1440p à son nom.
-6. Selon la question 1 : « Remettre en ordre », vidéo par vidéo.
+6. « Ranger cette vidéo dans son dossier » sur une prise ancienne, une à la fois, avec sa confirmation.
 7. Le mode d'emploi (« Les prises arrivent… ») et la page `quinze-idees.md` à jour.
