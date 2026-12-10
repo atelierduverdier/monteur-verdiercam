@@ -307,6 +307,9 @@ struct Monteur {
     ouvrir_boite_nom: bool,
     /// Les dossiers à qui le nom a déjà été proposé depuis l'ouverture du Monteur.
     noms_proposes: Vec<PathBuf>,
+    /// « Ranger cette vidéo dans son dossier » : le nom du projet et ce qui partirait où, la boîte à ouvrir.
+    rangement_propose: Option<(String, Vec<(PathBuf, PathBuf)>)>,
+    ouvrir_boite_ranger: bool,
     /// La demande de journal posée à un VerdierCAM déjà ouvert, pendant la prise (idée 1).
     demande_journal: Option<DemandeJournal>,
     /// Le panneau Texte : ce qu'on y cherche, et la phrase que la lecture y a amenée.
@@ -658,6 +661,8 @@ impl Monteur {
             nom_a_proposer: None,
             ouvrir_boite_nom: false,
             noms_proposes: Vec::new(),
+            rangement_propose: None,
+            ouvrir_boite_ranger: false,
             demande_journal: None,
             cherche: String::new(),
             phrase_suivie: None,
@@ -848,6 +853,23 @@ impl Monteur {
             .filter(|t| !t.trim().is_empty())
             .or_else(|| self.fiches.fiches.get(&noyau::videos::cle(video)).map(|f| f.titre.clone()))
             .unwrap_or_default()
+    }
+
+    /// RANGER CETTE VIDÉO DANS SON DOSSIER : une prise d'avant, une à la fois, après une confirmation qui dit ce qui part
+    /// où. Jamais en masse.
+    fn proposer_le_rangement(&mut self) {
+        let Some(p) = &self.prise else { return };
+        if !p.montage.insertions.is_empty() {
+            self.message = "Cette prise a des vidéos insérées : elle reste où elle est.".into();
+            return;
+        }
+        if self.occupe() {
+            self.message = "Un rendu ou un envoi est en cours : attends sa fin.".into();
+            return;
+        }
+        let titre = self.titre_de(&p.video);
+        self.rangement_propose = Some(noyau::projets::plan_d_office(&p.video, &self.racine, &titre));
+        self.ouvrir_boite_ranger = true;
     }
 
     /// LE NOM DU DOSSIER, UNE FOIS LE TITRE ÉCRIT : un projet rangé encore nommé d'office (« 2026-12-09 14-40 ») se voit
@@ -2466,12 +2488,41 @@ impl Monteur {
             }
             boite.end();
         }
+        if std::mem::take(&mut self.ouvrir_boite_ranger) {
+            ui.open_popup("Ranger cette vidéo");
+        }
+        if let Some(boite) = ui.begin_modal_popup("Ranger cette vidéo") {
+            let (nom, plan) = self.rangement_propose.clone().unwrap_or_default();
+            let destination = self.racine.join(&nom);
+            ui.text(format!("{} fichier(s) → Projets › {nom}", plan.len()));
+            ui.spacing();
+            ui.child_window("##plan").size([560.0, 220.0]).border(true).build(ui, || {
+                for (_, cible) in &plan {
+                    let relatif = cible.strip_prefix(&destination).unwrap_or(cible);
+                    ui.text(relatif.to_string_lossy());
+                }
+            });
+            ui.text_colored(charte::c(charte::UNIT), "Rien n'est écrasé ni effacé. Fichier › Remettre dans Copies d'écran la remet comme avant.");
+            ui.spacing();
+            if ui.button_with_size("Ranger##ranger", [180.0, 30.0]) {
+                ui.close_current_popup();
+                self.rangement_propose = None;
+                self.ranger_d_office(false);
+            }
+            ui.same_line();
+            if ui.button_with_size("Annuler##ranger", [100.0, 30.0]) {
+                ui.close_current_popup();
+                self.rangement_propose = None;
+            }
+            boite.end();
+        }
         if std::mem::take(&mut self.ouvrir_boite_nom) {
             ui.open_popup("Renommer le dossier");
         }
         if let Some(boite) = ui.begin_modal_popup("Renommer le dossier") {
             let (ancien, nom) = self.nom_a_proposer.as_ref().map_or((String::new(), String::new()), |(d, n)| (d.file_name().unwrap_or_default().to_string_lossy().into_owned(), n.clone()));
-            ui.text_wrapped(format!("Le titre est écrit : renommer le dossier « {ancien} » en « {nom} » ?"));
+            ui.text(format!("Le titre est écrit : renommer le dossier « {ancien} »"));
+            ui.text(format!("en « {nom} » ?"));
             ui.text_colored(charte::c(charte::UNIT), "Tout ce qu'il tient le suit. Demandé une seule fois.");
             ui.spacing();
             if ui.button_with_size("Renommer##nom", [180.0, 30.0]) {
@@ -3159,6 +3210,9 @@ impl Application for Monteur {
                     self.fermer_projet();
                 }
                 let prise_en_projet = self.prise.as_ref().is_some_and(|p| p.dossier().starts_with(&self.racine));
+                if ui.menu_item_enabled_selected_no_shortcut("Ranger cette vidéo dans son dossier…", false, self.prise.is_some() && !prise_en_projet) {
+                    self.proposer_le_rangement();
+                }
                 if ui.menu_item_enabled_selected_no_shortcut("Remettre dans Copies d'écran", false, prise_en_projet) {
                     self.remettre_dans_copies();
                 }

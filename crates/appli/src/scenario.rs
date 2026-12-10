@@ -5,7 +5,7 @@
 //! `nouveau <nom>`, `enregistrer`, `chapitre <s>`, `proposer_chapitres`, `scinder <s>`,
 //! `accelerer <a> <b>`, `inserer_chapitres`, `proposer`, `envoyer` (faux programme seulement),
 //! `preparer_bouton` (comme le bouton : une prise neuve part dans son projet), `remettre` (dans Copies d'écran),
-//! `ou` (le chemin de la prise ouverte et le message), `proposer_nom` (le nom du dossier proposé), `renommer`, `refaire_sous_titres`, `rendre` (attend la fin), `rendre_en_fond`, `arreter_rendu`, `filmer`, `filmer_ecran`, `filmer_simple`, `arreter_ecran`, `niveau`, `fermer_projet`, `onglet_vignette`, `fenetre_voix`, `fenetre_rendre`, `file <préréglage>`, `demander_corbeille <rang>…`, `clic_prise <rang> [ctrl] [maj]`, `clic_droit_prise <rang>`, `confirmer_corbeille`, `onglet_texte`, `couper_phrase <rang>`, `liste`, `marquer` (touche C), `ecrire_vignette`, `capture_vignette <f.png>`, `couper <a> <b>`, `defaire`, `capture <fichier.png>`
+//! `ou` (le chemin de la prise ouverte et le message), `proposer_nom` (le nom du dossier proposé), `renommer`, `ranger_proposer` (ce qui partirait où), `ranger_oui`, `refaire_sous_titres`, `rendre` (attend la fin), `rendre_en_fond`, `arreter_rendu`, `filmer`, `filmer_ecran`, `filmer_simple`, `arreter_ecran`, `niveau`, `fermer_projet`, `onglet_vignette`, `fenetre_voix`, `fenetre_rendre`, `file <préréglage>`, `demander_corbeille <rang>…`, `clic_prise <rang> [ctrl] [maj]`, `clic_droit_prise <rang>`, `confirmer_corbeille`, `onglet_texte`, `couper_phrase <rang>`, `liste`, `marquer` (touche C), `ecrire_vignette`, `capture_vignette <f.png>`, `couper <a> <b>`, `defaire`, `capture <fichier.png>`
 //! (l'image de la visionneuse), `dire` (la position et l'état sur la sortie), `dire_voix` (les réglages
 //! de la voix), `midi <cc> <valeur>` (un message du nanoKONTROL2 : 127 appuie un bouton, 0 le relâche),
 //! `webcam_grand` (touche W à la tête de lecture), `webcam_place <x> <y> <largeur>`, `choisir_webcam <rang>`,
@@ -90,6 +90,22 @@ impl Scenario {
                 }
                 "renommer" => {
                     m.renommer_le_projet();
+                    self.jusqua = Some(Instant::now() + Duration::from_millis(500));
+                    return false;
+                }
+                // « Ranger cette vidéo dans son dossier » : la confirmation (ce qui part où), puis le oui.
+                "ranger_proposer" => {
+                    m.proposer_le_rangement();
+                    if let Some((nom, plan)) = &m.rangement_propose {
+                        println!("  {} fichier(s) → Projets › {nom}", plan.len());
+                        for (_, cible) in plan {
+                            println!("    {}", cible.strip_prefix(m.racine.join(nom)).unwrap_or(cible).display());
+                        }
+                    }
+                }
+                "ranger_oui" => {
+                    m.rangement_propose = None;
+                    m.ranger_d_office(false);
                     self.jusqua = Some(Instant::now() + Duration::from_millis(500));
                     return false;
                 }

@@ -179,6 +179,14 @@ pub fn renommer(fiches: &mut Fiches, chemin_fiches: &Path, dossier: &Path, nom: 
     Ok(nouveau)
 }
 
+/// RANGER CETTE VIDÉO DANS SON DOSSIER (une prise d'avant, une à la fois) : le nom du projet qu'elle aurait, et ce qui
+/// partirait où, pour la confirmation. Rien ne bouge ici.
+pub fn plan_d_office(video: &Path, racine: &Path, titre: &str) -> (String, Vec<(PathBuf, PathBuf)>) {
+    let nom = nom_libre(racine, &nom_d_office(video, titre));
+    let plan = videos::plan_du_deplacement(video, &racine.join(&nom), true);
+    (nom, plan)
+}
+
 /// La prise part dans un projet à elle, rangé, nommé d'après elle (`nom_d_office`) ; rend le
 /// nouveau chemin de la vidéo. Rien n'est écrasé : le nom est pris libre.
 pub fn ranger_d_office(fiches: &mut Fiches, chemin_fiches: &Path, video: &Path, racine: &Path, titre: &str) -> Result<PathBuf, Erreur> {
@@ -362,6 +370,38 @@ mod tests {
         std::fs::create_dir_all(autre.join("Monteur")).unwrap();
         garder_le_nom(&autre).unwrap();
         assert_eq!(nom_propose(&autre, "Titre"), None, "un nom gardé");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Une prise d'avant : la confirmation dit chaque fichier et sa place, et rien ne bouge avant le oui. Le oui fait
+    /// exactement ce qu'elle a dit.
+    #[test]
+    fn la_prise_d_avant_dit_ce_qui_part_ou() {
+        let d = jetable("plan");
+        let (copies, projets) = (d.join("Copies"), d.join("Projets"));
+        std::fs::create_dir_all(&copies).unwrap();
+        for n in ["2026-12-09 14-40-12.mp4", "2026-12-09 14-40-12 vignette YouTube.png", "2026-12-09 14-40-12 avec vignette.mp4", "2026-12-09 14-40-12 montage.json", "2026-12-09 14-40-12.monteur"] {
+            std::fs::write(copies.join(n), n).unwrap();
+        }
+        let video = copies.join("2026-12-09 14-40-12.mp4");
+        let (nom, plan) = plan_d_office(&video, &projets, "Gnome recto verso");
+        assert_eq!(nom, "2026-12-09 Gnome recto verso");
+        let p = projets.join(&nom);
+        let cibles: Vec<PathBuf> = plan.iter().map(|(_, c)| c.clone()).collect();
+        assert_eq!(cibles.len(), 5);
+        assert_eq!(cibles[0], p.join("2026-12-09 14-40-12.mp4"), "la vidéo d'abord");
+        for c in ["YouTube/2026-12-09 14-40-12 vignette YouTube.png", "YouTube/2026-12-09 14-40-12 avec vignette.mp4", "Monteur/2026-12-09 14-40-12 montage.json", "2026-12-09 14-40-12.monteur"] {
+            assert!(cibles.contains(&p.join(c)), "{c} absent du plan : {cibles:?}");
+        }
+        assert!(!projets.exists() && video.exists(), "rien ne bouge avant le oui");
+        let mut fiches = Fiches::default();
+        let nouvelle = ranger_d_office(&mut fiches, &d.join("fiches.json"), &video, &projets, "Gnome recto verso").unwrap();
+        let p = PathBuf::from(videos::cle(&p));
+        assert_eq!(nouvelle, p.join("2026-12-09 14-40-12.mp4"));
+        for (source, cible) in &plan {
+            let cible = p.join(cible.strip_prefix(projets.join(&nom)).unwrap());
+            assert!(cible.exists() && !source.exists(), "{} : pas fait comme dit", cible.display());
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

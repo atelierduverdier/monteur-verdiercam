@@ -191,9 +191,8 @@ fn deplacer_fichier(source: &Path, cible: &Path) -> std::io::Result<()> {
 }
 
 /// Ce que `deplacer` ferait : chaque fichier lié et où il irait dans `destination`, à sa place si elle est un
-/// projet rangé (`rangement::est_range`), à plat sinon. La vidéo est la première.
-pub fn plan_du_deplacement(video: &Path, destination: &Path) -> Vec<(PathBuf, PathBuf)> {
-    let range = crate::rangement::est_range(destination);
+/// projet rangé (`range`, `rangement::est_range` pour un dossier qui existe), à plat sinon. La vidéo est la première.
+pub fn plan_du_deplacement(video: &Path, destination: &Path, range: bool) -> Vec<(PathBuf, PathBuf)> {
     fichiers_lies_et_places(video)
         .into_iter()
         .filter_map(|(f, place)| {
@@ -218,7 +217,7 @@ pub fn deplacer(fiches: &mut Fiches, chemin_fiches: &Path, video: &Path, destina
     if crate::rangement::dossier_de(&video) == destination {
         return Ok(video);
     }
-    let plan = plan_du_deplacement(&video, &destination);
+    let plan = plan_du_deplacement(&video, &destination, crate::rangement::est_range(&destination));
     let deja: Vec<String> = plan
         .iter()
         .filter(|(_, cible)| cible.exists())
