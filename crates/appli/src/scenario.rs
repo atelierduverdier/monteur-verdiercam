@@ -125,7 +125,7 @@ impl Scenario {
                 "proposer_chapitres" => {
                     let gestes = crate::chemin_fiches().with_file_name("gestes");
                     if let Some(p) = &mut m.prise {
-                        let d = [p.dossier().to_path_buf(), gestes];
+                        let d = noyau::rangement::dossiers_du_journal(&p.video, &gestes);
                         println!("  {}", p.proposer_chapitres(&d));
                     }
                 }

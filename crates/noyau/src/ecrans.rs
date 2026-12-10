@@ -388,16 +388,17 @@ pub fn traduire_journal(journal: &Journal, decalage: f64, plan: &[Morceau], sour
     texte
 }
 
-/// Le nom du journal traduit, à côté de la vidéo : `trouver_journal` regarde là d'abord.
+/// Le journal traduit, sous `Monteur/` d'un projet rangé, à côté de la vidéo ailleurs : `trouver_journal` regarde là
+/// d'abord. Pour l'écrire : `rangement::pour_ecrire`.
 pub fn chemin_journal_traduit(video: &Path) -> PathBuf {
     let nom = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    video.with_file_name(format!("gestes {nom} deux écrans.jsonl"))
+    crate::rangement::chemin_lu(video, &format!("gestes {nom} deux écrans.jsonl"))
 }
 
-/// Le journal traduit d'une prise d'un seul écran filmé en entier (idée 16), à côté d'elle.
+/// Le journal traduit d'une prise d'un seul écran filmé en entier (idée 16), avec les autres journaux.
 pub fn chemin_journal_ecran_entier(video: &Path) -> PathBuf {
     let nom = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    video.with_file_name(format!("gestes {nom} écran entier.jsonl"))
+    crate::rangement::chemin_lu(video, &format!("gestes {nom} écran entier.jsonl"))
 }
 
 /// Le journal d'une prise d'un seul écran filmé en entier, dans le repère de cet écran : les gestes décalés de la place
@@ -478,7 +479,7 @@ pub fn assembler(sources: &[Source], journal: Option<&Journal>, decalage: f64, d
         std::fs::write(&liste, liste_concat(&faits)).map_err(|e| e.to_string())?;
         lancer(&commande_coller(&liste, &sources[0].chemin, sortie))?;
         if let Some(j) = journal {
-            let traduit = chemin_journal_traduit(sortie);
+            let traduit = crate::rangement::pour_ecrire(sortie, &chemin_journal_traduit(sortie));
             std::fs::write(&traduit, traduire_journal(j, decalage, &plan, sources, releves)).map_err(|e| format!("{} : {e}", traduit.display()))?;
         }
         Ok(())
@@ -590,10 +591,10 @@ fn releve_a(releves: &[Releve], heure: f64) -> Option<&Releve> {
     releves.get(i.saturating_sub(1))
 }
 
-/// Le fichier des relevés d'une prise, à côté d'elle.
+/// Le fichier des relevés d'une prise, avec ses journaux.
 pub fn chemin_place(video: &Path) -> PathBuf {
     let nom = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    video.with_file_name(format!("place {nom}.jsonl"))
+    crate::rangement::chemin_lu(video, &format!("place {nom}.jsonl"))
 }
 
 /// Le plan d'après la souris que KWin a vue, même hors de VerdierCAM. `instant` : l'heure murale de la prise à 0.

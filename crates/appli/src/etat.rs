@@ -72,8 +72,14 @@ pub struct Intercalee {
 pub const PICS_PAR_S: u32 = 50;
 const HISTOIRE_MAX: usize = 300;
 
+/// Le montage d'une prise, où le lire (à sa place, sinon à l'ancienne).
 pub fn chemin_montage(video: &Path) -> PathBuf {
     noyau::chemin_derive(video, noyau::SUFFIXE_PROJET)
+}
+
+/// Le montage d'une prise, où l'écrire : `Monteur/` d'un projet rangé, à côté de la prise ailleurs.
+pub fn chemin_montage_a_ecrire(video: &Path) -> PathBuf {
+    noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_PROJET)
 }
 
 impl Prise {
@@ -168,7 +174,7 @@ impl Prise {
             return None;
         }
         self.a_ecrire = None;
-        self.montage.ecrire(&chemin_montage(&self.video)).err().map(|e| format!("montage non écrit : {e}"))
+        self.montage.ecrire(&chemin_montage_a_ecrire(&self.video)).err().map(|e| format!("montage non écrit : {e}"))
     }
 
     /// Fait avancer ce qui tourne en fond : la forme du son, la préparation.
@@ -684,8 +690,7 @@ fn preparer(video: &Path, mut m: Montage) -> Result<Prepare, String> {
     }
     let gris = image?;
     let mouvement = analyse::mouvement_image(&gris.stdout);
-    let gestes = noyau::systeme::donnees().join("gestes");
-    let dossiers = [video.parent().unwrap_or(Path::new(".")).to_path_buf(), gestes];
+    let dossiers = noyau::rangement::dossiers_du_journal(video, &noyau::systeme::donnees().join("gestes"));
     let j = journal::trouver_journal(video, m.duree, &dossiers);
     let mut compte = Vec::new();
     if let Some(j) = &j {

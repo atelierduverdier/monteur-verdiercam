@@ -326,7 +326,7 @@ impl Vignette {
             }
             self.panneau_marque(ui, message);
             ui.separator();
-            let png = noyau::chemin_derive(video, noyau::SUFFIXE_PNG);
+            let png = noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_PNG);
             let texte = if self.confirmer { "Remplacer la vignette" } else { "Écrire la vignette" };
             if ui.button_with_size(texte, [-1.0, 32.0]) {
                 *message = self.ecrire(fiche, video, &png);
@@ -406,15 +406,22 @@ impl Vignette {
                 .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_nanos() as i64)
         };
-        let jpg = noyau::chemin_derive(video, noyau::SUFFIXE_JPG);
-        let a_nous = date(png) == Some(fiche.vignette_ns);
-        if (png.exists() || jpg.exists()) && !a_nous && !self.confirmer {
+        let jpg = noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_JPG);
+        // Une vignette déjà là, à sa place ou à l'ancienne (à côté de la prise).
+        let (png_lu, jpg_lu) = (noyau::chemin_derive(video, noyau::SUFFIXE_PNG), noyau::chemin_derive(video, noyau::SUFFIXE_JPG));
+        let a_nous = date(&png_lu) == Some(fiche.vignette_ns);
+        if (png_lu.exists() || jpg_lu.exists()) && !a_nous && !self.confirmer {
             self.confirmer = true;
             return "Une vignette faite ailleurs est déjà là : cliquer de nouveau pour la remplacer.".into();
         }
         self.confirmer = false;
         // Un temporaire puis un renommage : une coupure laisse l'ancienne entière.
         let (png_p, jpg_p) = (videos::chemin_partiel(png), videos::chemin_partiel(&jpg));
+        if let Some(d) = png.parent()
+            && let Err(e) = std::fs::create_dir_all(d)
+        {
+            return format!("Vignette non écrite : {} : {e}", d.display());
+        }
         if let Err(e) = image.save_png(&png_p) {
             return format!("Vignette non écrite : {e}");
         }
@@ -426,7 +433,7 @@ impl Vignette {
             return format!("JPG non écrit : {e}");
         }
         if let Err(e) = std::fs::rename(&png_p, png).and_then(|_| std::fs::rename(&jpg_p, &jpg)) {
-            return format!("Vignette non posée à côté de la vidéo : {e}");
+            return format!("Vignette non posée : {e}");
         }
         fiche.vignette_ns = date(png).unwrap_or(0);
         self.ecrite = true;
@@ -435,7 +442,7 @@ impl Vignette {
 
     /// Pour les essais : comme un clic sur « Écrire la vignette ».
     pub fn ecrire_pour_essai(&mut self, fiche: &mut Fiche, video: &Path) -> String {
-        let png = noyau::chemin_derive(video, noyau::SUFFIXE_PNG);
+        let png = noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_PNG);
         self.ecrire(fiche, video, &png)
     }
 

@@ -17,6 +17,7 @@ pub mod montage;
 pub mod prereglages;
 pub mod projet;
 pub mod projets;
+pub mod rangement;
 pub mod reels;
 pub mod selection;
 pub mod sous_titres;
@@ -71,7 +72,7 @@ pub const DUREE_VIGNETTE: f64 = 3.0;
 pub const DUREE_CARTON: f64 = 2.0;
 pub const SUFFIXE_CARTON: &str = " carton de fin.png";
 
-pub use videos::chemin_derive;
+pub use videos::{chemin_dans_le_projet, chemin_derive};
 
 /// L'heure qu'il est, comme le Monteur 1 note un envoi (`isoformat(timespec="seconds")`).
 pub fn maintenant() -> String {

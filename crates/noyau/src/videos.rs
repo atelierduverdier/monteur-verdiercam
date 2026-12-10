@@ -57,9 +57,16 @@ pub fn est_derivee(video: &Path) -> bool {
     stem(video) != nom_source(video)
 }
 
-/// « <dossier>/<nom de la vidéo d'origine><suffixe> ».
+/// Où LIRE « <nom de la vidéo d'origine><suffixe> » : à sa place dans un projet rangé, sinon à côté de la prise
+/// (`rangement::chemin_lu` : l'ancienne place est toujours relue).
 pub fn chemin_derive(video: &Path, suffixe: &str) -> PathBuf {
-    video.with_file_name(format!("{}{suffixe}", nom_source(video)))
+    crate::rangement::chemin_lu(video, &format!("{}{suffixe}", nom_source(video)))
+}
+
+/// Où ÉCRIRE « <nom de la vidéo d'origine><suffixe> » : à sa place dans un projet rangé (`YouTube/`, `Réels/`,
+/// `Brouillons/`, `Monteur/`), à côté de la prise ailleurs. Jamais à côté de la prise dans un projet rangé.
+pub fn chemin_dans_le_projet(video: &Path, suffixe: &str) -> PathBuf {
+    crate::rangement::chemin_dans_le_projet(video, &format!("{}{suffixe}", nom_source(video)))
 }
 
 /// Un rendu s'écrit sous ce nom, renommé une fois fini : une vidéo à moitié faite ne passe
@@ -109,21 +116,41 @@ pub fn lister_videos(dossier: &Path) -> Vec<PathBuf> {
 
 /// La vidéo et ce qui l'accompagne sur le disque : ce qui part avec elle quand on la range.
 pub fn fichiers_lies(video: &Path) -> Vec<PathBuf> {
-    let mut fichiers = vec![video.to_path_buf()];
+    fichiers_lies_et_places(video).into_iter().map(|(f, _)| f).collect()
+}
+
+/// Les fichiers liés, chacun avec sa place (`rangement::Place`) : où il va dans le dossier qui le reçoit.
+pub fn fichiers_lies_et_places(video: &Path) -> Vec<(PathBuf, crate::rangement::Place)> {
+    use crate::rangement::{self, Place};
+    let mut fichiers = vec![(video.to_path_buf(), Place::Racine)];
+    let mut ajouter = |f: PathBuf| {
+        if f.exists() && !fichiers.iter().any(|(g, _)| *g == f) {
+            let nom = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            fichiers.push((f, rangement::place_du_fichier(video, &nom)));
+        }
+    };
     let reels = (1..=crate::reels::NOMBRE_MAX).map(crate::reels::suffixe);
     for suffixe in SUFFIXES_LIES.iter().map(|s| s.to_string()).chain(reels) {
-        let f = chemin_derive(video, &suffixe);
-        if f.exists() && !fichiers.contains(&f) {
-            fichiers.push(f);
-        }
+        ajouter(chemin_derive(video, &suffixe));
     }
     // Les journaux traduits et les relevés de KWin d'une prise de l'écran entier (idée 16) : sans eux, rangée dans un
-    // projet, elle retrouverait le journal brut, et ses zooms tomberaient à côté.
+    // projet, elle retrouverait le journal brut, et ses zooms tomberaient à côté. La copie du journal brut aussi.
     use crate::ecrans;
     for f in [ecrans::chemin_journal_traduit(video), ecrans::chemin_journal_ecran_entier(video), ecrans::chemin_place(video)] {
-        if f.exists() && !fichiers.contains(&f) {
-            fichiers.push(f);
-        }
+        ajouter(f);
+    }
+    ajouter(crate::rangement::chemin_lu(video, &format!("gestes {}{}", nom_source(video), rangement::SUFFIXE_COPIE_GESTES)));
+    // Les écrans bruts d'une prise à deux écrans : « écrans/<prise> <écran>.mp4 ».
+    let ecrans = rangement::dossier_de(video).join(rangement::ECRANS);
+    let debut = format!("{} ", stem(video));
+    if let Ok(entrees) = std::fs::read_dir(&ecrans) {
+        let mut bruts: Vec<PathBuf> = entrees
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&debut)) && extension(p) == "mp4")
+            .collect();
+        bruts.sort();
+        fichiers.extend(bruts.into_iter().map(|b| (b, Place::Ecrans)));
     }
     fichiers
 }
@@ -163,22 +190,39 @@ fn deplacer_fichier(source: &Path, cible: &Path) -> std::io::Result<()> {
     std::fs::remove_file(source)
 }
 
-/// Déplace la vidéo, ce qui l'accompagne et sa fiche dans `destination`. Rien n'est écrasé : si
-/// un des fichiers existe déjà là-bas, rien ne bouge. La vidéo part la première et sa fiche la suit
-/// aussitôt (écrite dans `chemin_fiches`) ; si un fichier lié refuse ensuite, l'erreur le nomme.
+/// Ce que `deplacer` ferait : chaque fichier lié et où il irait dans `destination`, à sa place si elle est un
+/// projet rangé (`rangement::est_range`), à plat sinon. La vidéo est la première.
+pub fn plan_du_deplacement(video: &Path, destination: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let range = crate::rangement::est_range(destination);
+    fichiers_lies_et_places(video)
+        .into_iter()
+        .filter_map(|(f, place)| {
+            let nom = f.file_name()?.to_owned();
+            let cible = match place.sous_dossier(range) {
+                Some(s) => destination.join(s).join(nom),
+                None => destination.join(nom),
+            };
+            Some((f, cible))
+        })
+        .collect()
+}
+
+/// Déplace la vidéo, ce qui l'accompagne et sa fiche dans `destination`, chaque fichier à sa place
+/// (`plan_du_deplacement`). Rien n'est écrasé : si un des fichiers existe déjà là-bas, rien ne bouge.
+/// La vidéo part la première et sa fiche la suit aussitôt (écrite dans `chemin_fiches`) ; si un
+/// fichier lié refuse ensuite, l'erreur le nomme.
 pub fn deplacer(fiches: &mut Fiches, chemin_fiches: &Path, video: &Path, destination: &Path) -> Result<PathBuf, Erreur> {
     let video = PathBuf::from(cle(video));
     std::fs::create_dir_all(destination).map_err(|e| Erreur(format!("{} : {e}", destination.display())))?;
     let destination = PathBuf::from(cle(destination));
-    if video.parent() == Some(destination.as_path()) {
+    if crate::rangement::dossier_de(&video) == destination {
         return Ok(video);
     }
-    let fichiers = fichiers_lies(&video);
-    let deja: Vec<String> = fichiers
+    let plan = plan_du_deplacement(&video, &destination);
+    let deja: Vec<String> = plan
         .iter()
-        .filter_map(|f| f.file_name())
-        .filter(|n| destination.join(n).exists())
-        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|(_, cible)| cible.exists())
+        .map(|(_, cible)| cible.strip_prefix(&destination).unwrap_or(cible).to_string_lossy().into_owned())
         .collect();
     if !deja.is_empty() {
         return Err(Erreur(format!("déjà dans {} : {}", destination.display(), deja.join(", "))));
@@ -192,11 +236,12 @@ pub fn deplacer(fiches: &mut Fiches, chemin_fiches: &Path, video: &Path, destina
             .ecrire(chemin_fiches, &dossier_defaut(), &rangement_defaut())
             .map_err(|e| Erreur(format!("fiches : {e}")))?;
     }
-    let restes: Vec<String> = fichiers[1..]
+    let restes: Vec<String> = plan[1..]
         .iter()
-        .filter_map(|f| {
+        .filter_map(|(f, cible)| {
             let n = f.file_name()?;
-            deplacer_fichier(f, &destination.join(n)).err().map(|e| format!("{} ({e})", n.to_string_lossy()))
+            let fait = cible.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| deplacer_fichier(f, cible));
+            fait.err().map(|e| format!("{} ({e})", n.to_string_lossy()))
         })
         .collect();
     if !restes.is_empty() {
@@ -608,5 +653,114 @@ mod tests_capture {
         let v = std::path::PathBuf::from(format!("{}.mp4", nom_de_prise(t)));
         assert_eq!(crate::journal::debut_de_la_video(&v, 10.0), 1793861451.0);
         assert_eq!(lire_premiere_image("monotonic_microsec\trealtime_microsec\n"), None);
+    }
+}
+
+#[cfg(test)]
+mod tests_rangement {
+    use super::*;
+    use crate::rangement::MONTEUR;
+
+    fn jetable(nom: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("monteur-videos-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// UNE VIDÉO, UN DOSSIER : rangée dans un projet rangé (il a son `Monteur/`), la prise part avec tout ce qui
+    /// l'accompagne, et chaque fichier va à sa place. Remise dans Copies d'écran, tout revient à côté d'elle.
+    #[test]
+    fn chaque_fichier_part_a_sa_place_et_revient() {
+        let d = jetable("places");
+        let (copies, projet) = (d.join("Copies"), d.join("Projets/2026-12-09 Gnome"));
+        std::fs::create_dir_all(&copies).unwrap();
+        std::fs::create_dir_all(projet.join(MONTEUR)).unwrap();
+        std::fs::create_dir_all(copies.join("écrans")).unwrap();
+        let noms = [
+            "g.mp4",
+            "g vignette YouTube.png",
+            "g vignette YouTube.jpg",
+            "g description YouTube.txt",
+            "g montage YouTube.fr.srt",
+            "g avec vignette.fr.srt",
+            "g avec vignette.mp4",
+            "g montage.json",
+            "g.monteur",
+            "g webcam.mkv",
+            "g réel 1.mp4",
+            "g brouillon.mp4",
+            "place g.jsonl",
+            "écrans/g DP-1.mp4",
+        ];
+        for n in noms {
+            std::fs::write(copies.join(n), n).unwrap();
+        }
+        std::fs::write(copies.join("autre.mp4"), "autre").unwrap();
+        let chemin_fiches = d.join("fiches.json");
+        let mut fiches = Fiches::default();
+        let video = deplacer(&mut fiches, &chemin_fiches, &copies.join("g.mp4"), &projet).unwrap();
+        assert_eq!(video, PathBuf::from(cle(&projet)).join("g.mp4"));
+        for (n, ou) in [
+            ("g vignette YouTube.png", "YouTube"),
+            ("g vignette YouTube.jpg", "YouTube"),
+            ("g description YouTube.txt", "YouTube"),
+            ("g montage YouTube.fr.srt", "YouTube"),
+            ("g avec vignette.fr.srt", "YouTube"),
+            ("g avec vignette.mp4", "YouTube"),
+            ("g montage.json", "Monteur"),
+            ("place g.jsonl", "Monteur"),
+            ("g.monteur", ""),
+            ("g webcam.mkv", ""),
+            ("g réel 1.mp4", "Réels"),
+            ("g brouillon.mp4", "Brouillons"),
+            ("g DP-1.mp4", "écrans"),
+        ] {
+            assert_eq!(std::fs::read_to_string(projet.join(ou).join(n)).ok().as_deref(), Some(if ou == "écrans" { "écrans/g DP-1.mp4" } else { n }), "{n} pas dans {ou}/");
+        }
+        assert!(copies.join("autre.mp4").exists(), "le reste ne bouge pas");
+        // Lus à leur place neuve.
+        assert_eq!(chemin_derive(&video, crate::SUFFIXE_PNG), PathBuf::from(cle(&projet)).join("YouTube/g vignette YouTube.png"));
+        assert_eq!(etat(&video, None), "montée");
+        // Et ils reviennent, tous, à côté de la prise.
+        let revenue = deplacer(&mut fiches, &chemin_fiches, &video, &copies).unwrap();
+        assert_eq!(revenue, PathBuf::from(cle(&copies)).join("g.mp4"));
+        for n in noms {
+            assert_eq!(std::fs::read_to_string(copies.join(n)).ok().as_deref(), Some(n), "{n} n'est pas revenu");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Un projet d'avant (sans `Monteur/`) : tout reste à plat, et se lit comme avant. Dans un projet rangé, un fichier
+    /// resté à l'ancienne place se lit encore, et rien n'est écrasé à l'arrivée.
+    #[test]
+    fn un_projet_d_avant_se_lit_comme_avant() {
+        let d = jetable("avant");
+        let (copies, avant, range) = (d.join("Copies"), d.join("Avant"), d.join("Rangé"));
+        for x in [&copies, &avant] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        std::fs::create_dir_all(range.join(MONTEUR)).unwrap();
+        for n in ["a.mp4", "a vignette YouTube.png", "a montage.json"] {
+            std::fs::write(avant.join(n), n).unwrap();
+        }
+        let a = avant.join("a.mp4");
+        assert_eq!(chemin_derive(&a, crate::SUFFIXE_PNG), avant.join("a vignette YouTube.png"));
+        assert_eq!(chemin_dans_le_projet(&a, crate::SUFFIXE_PROJET), avant.join("a montage.json"), "à plat, comme avant");
+        // Dans un projet rangé, une vignette posée à la main à côté de la prise : relue.
+        std::fs::write(range.join("b.mp4"), "b").unwrap();
+        std::fs::write(range.join("b vignette YouTube.png"), "à la main").unwrap();
+        assert_eq!(chemin_derive(&range.join("b.mp4"), crate::SUFFIXE_PNG), range.join("b vignette YouTube.png"));
+        assert_eq!(chemin_dans_le_projet(&range.join("b.mp4"), crate::SUFFIXE_PNG), range.join("YouTube/b vignette YouTube.png"));
+        // Rien n'est écrasé : une vignette du même nom déjà à sa place là-bas, et rien ne bouge.
+        std::fs::write(copies.join("c.mp4"), "c").unwrap();
+        std::fs::write(copies.join("c vignette YouTube.png"), "la mienne").unwrap();
+        std::fs::create_dir_all(range.join("YouTube")).unwrap();
+        std::fs::write(range.join("YouTube/c vignette YouTube.png"), "l'autre").unwrap();
+        let mut fiches = Fiches::default();
+        assert!(deplacer(&mut fiches, &d.join("fiches.json"), &copies.join("c.mp4"), &range).is_err());
+        assert!(copies.join("c.mp4").exists() && copies.join("c vignette YouTube.png").exists());
+        assert_eq!(std::fs::read_to_string(range.join("YouTube/c vignette YouTube.png")).unwrap(), "l'autre");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

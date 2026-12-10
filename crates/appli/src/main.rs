@@ -345,12 +345,12 @@ fn ranger_webcam(video: &Path, debut: f64, webcam: Result<(PathBuf, f64), String
         Ok(w) => w,
         Err(e) => return format!(" {e}"),
     };
-    let cible = noyau::chemin_derive(video, noyau::SUFFIXE_WEBCAM);
+    let cible = noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_WEBCAM);
     if let Err(e) = std::fs::rename(&partiel, &cible) {
         return format!(" Webcam gardée sous {} : {e}", partiel.display());
     }
-    let chemin = etat::chemin_montage(video);
-    let mut montage = noyau::montage::Montage::lire(&chemin).unwrap_or_default();
+    let mut montage = noyau::montage::Montage::lire(&etat::chemin_montage(video)).unwrap_or_default();
+    let chemin = etat::chemin_montage_a_ecrire(video);
     let nom = cible.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let mut w = noyau::montage::Webcam::nouvelle(nom, noyau::arrondi::arrondi(debut - debut_webcam, 3));
     w.en_grand = en_grand.to_vec();
@@ -778,7 +778,7 @@ impl Monteur {
             taille: std::fs::metadata(&p.video).map_or(0, |m| m.len()),
             ..Default::default()
         };
-        let chemin = noyau::chemin_derive(&p.video, noyau::EXTENSION_PROJET);
+        let chemin = noyau::chemin_dans_le_projet(&p.video, noyau::EXTENSION_PROJET);
         self.message = match projet.ecrire(&chemin, env!("CARGO_PKG_VERSION")) {
             Ok(()) => format!("Projet enregistré : {}", chemin.display()),
             Err(e) => format!("Projet non écrit : {e}"),
@@ -877,7 +877,7 @@ impl Monteur {
                 // laissés à chaque réel rendu, le temps que le Monteur reste ouvert.
                 Some((suffixe, filtre)) => {
                     let pre = noyau::prereglages::Prereglage { image: Some(Box::leak(filtre.into_boxed_str())), duree_max: None, ..pre };
-                    let sortie = noyau::chemin_derive(&video, &suffixe);
+                    let sortie = noyau::chemin_dans_le_projet(&video, &suffixe);
                     rendu::rendre(&video, &montage, &voix, &pre, &sortie, &s)
                         .map(|()| format!("Réel rendu : {}.", sortie.file_name().unwrap_or_default().to_string_lossy()))
                 }
@@ -987,7 +987,7 @@ impl Monteur {
                 ligne("Durée", format!("{d:.0} s au plus"));
             }
             ui.spacing();
-            let sortie = self.prise.as_ref().map_or("ouvre une prise".to_string(), |p| noyau::chemin_derive(&p.video, pre.suffixe).display().to_string());
+            let sortie = self.prise.as_ref().map_or("ouvre une prise".to_string(), |p| noyau::chemin_dans_le_projet(&p.video, pre.suffixe).display().to_string());
             ui.text_colored(charte::c(charte::TEXT_2), "Sortie");
             ui.text_wrapped(sortie);
         });
@@ -1693,11 +1693,10 @@ impl Monteur {
                         self.fiches.fiches.entry(noyau::videos::cle(&video)).or_default().projet = chemin.to_string_lossy().into_owned();
                         self.fiches_sales = true;
                     }
-                    let montage = etat::chemin_montage(&video);
-                    if !montage.exists()
+                    if !etat::chemin_montage(&video).exists()
                         && let Some(mut m) = projet.montage()
                     {
-                        let _ = m.ecrire(&montage);
+                        let _ = m.ecrire(&etat::chemin_montage_a_ecrire(&video));
                     }
                     self.changer_de_dossier(video.parent().unwrap_or(&self.copies).to_path_buf());
                     self.a_ouvrir = Some(video);
@@ -3074,7 +3073,7 @@ impl Application for Monteur {
                 if ui.menu_item_enabled_selected_no_shortcut("Proposer les chapitres", false, pret)
                     && let Some(p) = &mut self.prise
                 {
-                    let dossiers = [p.dossier().to_path_buf(), chemin_fiches().with_file_name("gestes")];
+                    let dossiers = noyau::rangement::dossiers_du_journal(&p.video, &chemin_fiches().with_file_name("gestes"));
                     self.message = p.proposer_chapitres(&dossiers);
                 }
                 if ui.menu_item_enabled_selected_no_shortcut("Refaire les sous-titres", false, pret)

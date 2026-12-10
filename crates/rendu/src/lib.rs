@@ -768,6 +768,10 @@ fn rendre_avec(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, s
     let (lo, ho) = (l - l % 2, h - h % 2);
     let enc = enc.pour_la_taille(lo, ho);
     let dossier = video.parent().unwrap_or(Path::new(".")).to_path_buf();
+    // Le sous-dossier de la sortie (`YouTube/`, `Réels/`… d'un projet rangé) : créé s'il manque.
+    if let Some(d) = sortie.parent() {
+        std::fs::create_dir_all(d).map_err(|e| Erreur(format!("{} : {e}", d.display())))?;
+    }
     let partiel = videos::chemin_partiel(sortie);
     let retire = son_retire(montage);
 
@@ -913,16 +917,16 @@ fn rendre_avec(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, s
 /// puis, si la vignette est là, `<vidéo> avec vignette.mp4`, carton de fin en queue s'il est coché ; sans
 /// vignette, le carton coché va en queue de `montage YouTube.mp4`. Rend un compte en français.
 pub fn monter(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, suivi: &Suivi) -> Result<String, Erreur> {
-    let rendu = noyau::chemin_derive(video, pre.suffixe);
+    let rendu = noyau::chemin_dans_le_projet(video, pre.suffixe);
     rendre(video, montage, voix, pre, &rendu, suivi)?;
     let mut compte = format!("Rendu : {} ({:.0} Mo)", nom(&rendu), taille_mo(&rendu));
     if !pre.youtube {
         return Ok(compte + ".");
     }
-    ecrire_srt(&noyau::chemin_derive(video, noyau::SUFFIXE_SRT_MONTAGE), montage, 0.0, &mut compte)?;
+    ecrire_srt(&noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_SRT_MONTAGE), montage, 0.0, &mut compte)?;
     let png = noyau::chemin_derive(video, noyau::SUFFIXE_PNG);
     // Le carton « Fait avec VerdierCAM », peint pour l'occasion et effacé après.
-    let carton = montage.reglages.carton_fin.then(|| noyau::chemin_derive(video, noyau::SUFFIXE_CARTON));
+    let carton = montage.reglages.carton_fin.then(|| noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_CARTON));
     if let Some(c) = &carton {
         composeur::vignette::carton_de_fin(&Polices::charger()).save_png(c).map_err(|e| Erreur(format!("Carton de fin non peint : {e}")))?;
     }
@@ -943,7 +947,7 @@ pub fn monter(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, su
         return Ok(compte + ".");
     }
     suivi.vignette.store(true, Ordering::Relaxed);
-    let montee = noyau::chemin_derive(video, noyau::SUFFIXE_MONTEE);
+    let montee = noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_MONTEE);
     let partiel = videos::chemin_partiel(&montee);
     let infos = sonder(&rendu).inspect_err(|_| {
         if let Some(c) = &carton {
@@ -952,7 +956,7 @@ pub fn monter(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, su
     })?;
     let commande = videos::commande_montage(&rendu, &png, &partiel, &infos, carton.as_deref());
     coller(&commande, &partiel, &montee, carton.as_deref(), suivi, "Vignette non collée")?;
-    ecrire_srt(&noyau::chemin_derive(video, noyau::SUFFIXE_SRT), montage, noyau::DUREE_VIGNETTE, &mut compte)?;
+    ecrire_srt(&noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_SRT), montage, noyau::DUREE_VIGNETTE, &mut compte)?;
     compte.push_str(&format!(" ; {} ({:.0} Mo)", nom(&montee), taille_mo(&montee)));
     Ok(compte + ".")
 }

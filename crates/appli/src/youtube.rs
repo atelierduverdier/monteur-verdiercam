@@ -157,7 +157,7 @@ impl Youtube {
         }
         self.a_ecrire = None;
         let video = self.pour.as_ref()?;
-        self.description.ecrire(&noyau::chemin_derive(video, noyau::SUFFIXE_DESCRIPTION)).err().map(|e| format!("Description non écrite : {e}"))
+        self.description.ecrire(&noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_DESCRIPTION)).err().map(|e| format!("Description non écrite : {e}"))
     }
 
     /// La description est à écrire, même si elle n'a pas changé à la frappe.

@@ -441,7 +441,7 @@ fn poser_le_journal_ecran_entier(cible: &Path, instant: f64, ecran: &str, releve
         return Ok(()); // pas de journal, rien à traduire
     };
     let source = Source { nom: ecran.into(), chemin: cible.to_path_buf(), largeur: infos.largeur as u32, hauteur: infos.hauteur as u32, avance: 0.0 };
-    let traduit = ecrans::chemin_journal_ecran_entier(cible);
+    let traduit = noyau::rangement::pour_ecrire(cible, &ecrans::chemin_journal_ecran_entier(cible));
     let texte = ecrans::traduire_ecran_entier(&journal, journal.debut - instant, &source, infos.duree, releves);
     std::fs::write(&traduit, texte).map_err(|e| format!("{} : {e}", traduit.display()))
 }
@@ -450,7 +450,7 @@ fn poser_le_journal_ecran_entier(cible: &Path, instant: f64, ecran: &str, releve
 fn ranger_les_releves(place: Option<PathBuf>, cible: &Path) -> Vec<noyau::ecrans::Releve> {
     let Some(f) = place else { return Vec::new() };
     let releves = noyau::ecrans::lire_releves(&std::fs::read_to_string(&f).unwrap_or_default());
-    if releves.is_empty() || std::fs::rename(&f, noyau::ecrans::chemin_place(cible)).is_err() {
+    if releves.is_empty() || std::fs::rename(&f, noyau::rangement::pour_ecrire(cible, &noyau::ecrans::chemin_place(cible))).is_err() {
         let _ = std::fs::remove_file(&f);
     }
     releves
