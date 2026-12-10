@@ -173,12 +173,46 @@ pub fn verdiercam_ouvert(gestes: &Path) -> Option<VerdierCamOuvert> {
     verdiercam_ouvert_dans(Path::new("/proc"), gestes)
 }
 
+/// Les pid des VerdierCAM ouverts (les captures d'essai mises à part).
+#[cfg(target_os = "linux")]
+pub fn pids_verdiercam(gestes: &Path) -> Vec<u32> {
+    verdiercams_dans(Path::new("/proc"), gestes).into_iter().map(|(pid, _)| pid).collect()
+}
+
+/// LE VERDIERCAM SUIVI, PARMI PLUSIEURS (10/12/2026, Christophe : « il y avait plusieurs sessions du logiciel
+/// VerdierCAM et j'ai pris la mauvaise ») : celui dont le journal de gestes (`gestes … pid<pid>.jsonl`) a été écrit en
+/// dernier, là où l'on vient de travailler ; aucun journal : `None`.
+pub fn verdiercam_suivi(gestes: &Path, pids: &[u32]) -> Option<u32> {
+    std::fs::read_dir(gestes)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let nom = e.file_name().to_string_lossy().into_owned();
+            let pid: u32 = nom.strip_prefix("gestes ")?.strip_suffix(".jsonl")?.rsplit_once(" pid")?.1.parse().ok()?;
+            pids.contains(&pid).then_some((e.metadata().ok()?.modified().ok()?, pid))
+        })
+        .max()
+        .map(|(_, pid)| pid)
+}
+
 #[cfg(target_os = "linux")]
 fn verdiercam_ouvert_dans(proc: &Path, gestes: &Path) -> Option<VerdierCamOuvert> {
+    let trouves = verdiercams_dans(proc, gestes);
+    if trouves.is_empty() {
+        return None;
+    }
+    let notant = trouves.iter().find(|t| t.1).map(|t| t.0);
+    let seul = (trouves.len() == 1).then(|| trouves[0].0);
+    Some(VerdierCamOuvert { note: notant.is_some(), pid: notant.or(seul), nombre: trouves.len() })
+}
+
+/// (pid, note ses gestes dans `gestes`) de chaque VerdierCAM ouvert, lu dans `proc`.
+#[cfg(target_os = "linux")]
+fn verdiercams_dans(proc: &Path, gestes: &Path) -> Vec<(u32, bool)> {
     use std::os::unix::ffi::OsStrExt;
-    // (pid, note) de chaque VerdierCAM ouvert.
     let mut trouves: Vec<(u32, bool)> = Vec::new();
-    for entree in std::fs::read_dir(proc).ok()?.flatten() {
+    let Ok(entrees) = std::fs::read_dir(proc) else { return trouves };
+    for entree in entrees.flatten() {
         if !entree.file_name().as_bytes().iter().all(u8::is_ascii_digit) {
             continue;
         }
@@ -200,12 +234,8 @@ fn verdiercam_ouvert_dans(proc: &Path, gestes: &Path) -> Option<VerdierCamOuvert
             trouves.push((pid, note));
         }
     }
-    if trouves.is_empty() {
-        return None;
-    }
-    let notant = trouves.iter().find(|t| t.1).map(|t| t.0);
-    let seul = (trouves.len() == 1).then(|| trouves[0].0);
-    Some(VerdierCamOuvert { note: notant.is_some(), pid: notant.or(seul), nombre: trouves.len() })
+    trouves.sort();
+    trouves
 }
 
 #[cfg(test)]
@@ -341,6 +371,30 @@ mod tests {
         assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(false, None, 2), "deux à la main : on ne sait pas lequel");
         processus("15", "/build/src/app/verdiercam (deleted)", b"verdiercam\0", b"HOME=/maison\0VCAM_JOURNAL_VIDEO=/maison/.local/share/monteur/gestes\0");
         assert_eq!(verdiercam_ouvert_dans(&d, gestes), ouvert(true, Some(15), 3), "lancé par le Monteur : ses gestes sont notés ; trois comptés");
+        assert_eq!(verdiercams_dans(&d, gestes).iter().map(|v| v.0).collect::<Vec<_>>(), [14, 15, 16]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Parmi plusieurs VerdierCAM, le suivi est celui dont le journal a été écrit en dernier ; un journal d'un VerdierCAM
+    /// fermé ne compte pas.
+    #[test]
+    fn le_verdiercam_suivi_a_ecrit_en_dernier() {
+        let d = std::env::temp_dir().join(format!("monteur-suivi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ecrire = |nom: &str, il_y_a: u64| {
+            let f = std::fs::File::create(d.join(nom)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(il_y_a)).unwrap();
+        };
+        ecrire("gestes 2026-12-10 16-11-33 pid2198821.jsonl", 3000);
+        ecrire("gestes 2026-12-10 16-34-27 pid2531505.jsonl", 10);
+        ecrire("gestes 2026-12-10 16-16-18 pid2274165.jsonl", 600);
+        ecrire("gestes 2026-12-10 17-00-00 pid999.jsonl", 1);
+        ecrire("gestes 2026-12-10 17-02-03 VerdierCAM.jsonl", 0);
+        let ouverts = [2198821, 2274165, 2531505];
+        assert_eq!(verdiercam_suivi(&d, &ouverts), Some(2531505), "le dernier écrit parmi les ouverts");
+        assert_eq!(verdiercam_suivi(&d, &[2198821, 2274165]), Some(2274165));
+        assert_eq!(verdiercam_suivi(&d, &[7]), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

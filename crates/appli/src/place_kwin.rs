@@ -39,15 +39,18 @@ impl Recepteur {
 
 /// Le script : la première fenêtre normale de VerdierCAM (sa classe, pas son titre : celui du Monteur contient aussi
 /// « VerdierCAM » ; et pas sa 3D à côté, titrée « … · VerdierCAM »), sa zone sans la barre de titre, en points du
-/// bureau ; puis la souris et son écran.
+/// bureau ; le processus et le titre de chacune, quand plusieurs VerdierCAM sont ouverts ; puis la souris et son écran.
 fn script_kwin(bus: &str, nom: &str) -> String {
     format!(
         r#"const r = {{}};
+r.verdiercams = [];
 for (const w of workspace.windowList()) {{
     if (!w.normalWindow) continue;
     const classe = (w.resourceClass + " " + w.desktopFileName).toLowerCase();
     if (classe.indexOf("verdiercam") < 0 || classe.indexOf("monteur") >= 0) continue;
     if ((w.caption || "").indexOf(" · VerdierCAM") >= 0) continue;
+    r.verdiercams.push([w.pid, w.caption || ""]);
+    if (r.fenetre) continue;
     const g = w.clientGeometry;
     r.fenetre = [g.x, g.y, g.width, g.height];
     r.plein = !!w.fullScreen;
@@ -57,7 +60,6 @@ for (const w of workspace.windowList()) {{
         r.ecran_rect = [o.geometry.x, o.geometry.y, o.geometry.width, o.geometry.height];
         r.echelle = o.devicePixelRatio;
     }}
-    break;
 }}
 const c = workspace.cursorPos;
 r.souris = [c.x, c.y];
@@ -216,6 +218,7 @@ mod tests {
         assert!(s.contains(r#"indexOf(" · VerdierCAM") >= 0"#), "la 3D à côté n'est pas la principale");
         assert!(s.contains("workspace.screenAt(c)"), "l'écran de la souris");
         assert!(s.contains("r.ecrans = workspace.screens"), "la place de chaque écran (idée 14)");
+        assert!(s.contains("r.verdiercams.push([w.pid, w.caption"), "chaque VerdierCAM, son processus et son titre");
         assert!(s.contains(r#""unloadScript", "essai""#));
     }
 

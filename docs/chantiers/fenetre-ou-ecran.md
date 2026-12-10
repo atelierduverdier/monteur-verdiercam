@@ -109,10 +109,24 @@ trois VerdierCAM étaient ouverts. Rien ne l'a dit.
   (xdg-desktop-portal-kde, `tryMatchWindows`) : à titre égal, la première de sa liste. Le jeton ne peut pas désigner
   une instance, et la boîte de KDE montre les trois sous le même nom. Oublier le jeton ne suffirait pas ; prévenir
   sans refuser filmerait quand même au hasard.
-- *Choix* : avec plusieurs VerdierCAM ouverts, la fenêtre seule ne filme rien, la ligne à côté du bouton le dit
-  d'avance, et au clic le message (et une notification, pour le nanoKONTROL2) dit de fermer les autres ou de passer
-  en écran entier. Compté dans `/proc` (`VerdierCamOuvert::nombre`). Contrôle
-  `plusieurs_verdiercam_en_fenetre_seule_rien_n_est_filme`, et la ligne dans `la_ligne_de_filmer_dit_le_bon_cas`.
+- *Premier remède (af7ad47), remplacé* : avec plusieurs VerdierCAM, la fenêtre seule ne filmait rien.
+- *Précision de Christophe* : « il y avait plusieurs sessions du logiciel VerdierCAM et j'ai pris la mauvaise ».
+  C'est lui qui a choisi, dans la boîte de KDE, la mauvaise des trois fenêtres « VerdierCAM ».
+- *Remède* : avec plusieurs VerdierCAM ouverts (comptés dans `/proc`), en fenêtre seule, le jeton est oublié et la
+  boîte de KDE se rouvre à chaque prise ; avant elle, le message (et une notification, pour le nanoKONTROL2) dit
+  laquelle choisir par son titre. Les titres et processus des fenêtres viennent de KWin (le script des relevés liste
+  chaque fenêtre principale de VerdierCAM, `Releve::fenetres_verdiercam`) ; le VerdierCAM suivi est celui dont le
+  journal de gestes (`gestes … pid<pid>.jsonl`) a été écrit en dernier (`systeme::verdiercam_suivi`). Deux fenêtres
+  au même titre : le message le dit, et propose d'ouvrir ou d'enregistrer le document dans le bon, ou l'écran
+  entier. Lu sur le vrai bureau (KWin, en lecture seule) : deux VerdierCAM ouverts, tous deux titrés « VerdierCAM » ;
+  sans document, le titre est le même partout. VerdierCAM fait son titre en un seul endroit (`MainWindow::MajTitre`) :
+  « VerdierCAM — <fichier> » dès qu'un document est ouvert ou enregistré. La ligne à côté du bouton prévient d'avance. Aucune autre instance n'est touchée, rien n'est fermé.
+  Contrôles `plusieurs_verdiercam_la_boite_se_rouvre_et_dit_laquelle` (faux KWin à trois fenêtres : jeton oublié,
+  portail, le bon titre ; un seul VerdierCAM : jeton gardé), `le_choix_parmi_plusieurs_verdiercam`,
+  `le_message_dit_quel_verdiercam_choisir`, `le_verdiercam_suivi_a_ecrit_en_dernier`,
+  `les_fenetres_de_verdiercam_se_lisent`, la ligne dans `la_ligne_de_filmer_dit_le_bon_cas`.
+- *Rechoisir après l'alerte* : filmée par le portail, l'image figée fait oublier le jeton ; la prise suivante rouvre
+  la boîte (`quand_l_image_est_figee`, contrôle `l_image_figee_fait_rechoisir_la_fenetre`).
 - *L'image figée pendant la prise* : l'enregistreur écrit son MP4 par fragments (`+hybrid_fragmented`, vu dans le
   programme ; mesuré ici, le fichier partiel se lit après 2 à 4 s, une image clé toutes les 2 s). Ses lignes « damage
   fps » ne servent pas : sur un écran, toujours égales à « update fps ». De 8 à 60 s de prise, toutes les 5 s, les
@@ -121,8 +135,8 @@ trois VerdierCAM étaient ouverts. Rien ne l'a dit.
   de 17 h 14, de 3 à 1 386 points. Image immobile sur quatre images clés et journaux de gestes qui grandissent : la
   notification muette « La prise est figée » et le message. Contrôles `un_regard_sur_l_image` et
   `l_image_figee_se_dit_pendant_la_prise` (un faux enregistreur qui écrit sa vidéo en fragments pendant la prise :
-  figée avec gestes, dite ; mire qui bouge, non ; figée sans geste, non). Sabotés, rouges : le refus retiré, la veille
-  débranchée, la ligne muette.
+  figée avec gestes, dite ; mire qui bouge, non ; figée sans geste, non). Les gestes comptés sont ceux de tous les
+  journaux du dossier : si l'on travaille dans le VerdierCAM filmé, son image bouge, et la veille se tait.
 
 ## À vérifier devant l'écran
 

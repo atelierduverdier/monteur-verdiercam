@@ -50,13 +50,14 @@ Juste à côté du bouton (sous Linux), choisis ce qui est filmé : **Fenêtre s
 seule, on ne voit que VerdierCAM : un bloc-notes posé par-dessus pour lire ton texte n'est pas dans la vidéo. La toute
 première fois, KDE te demande quelle fenêtre filmer, puis la reprend : choisis « VerdierCAM », pas « Monteur
 VerdierCAM », qui est la fenêtre du Monteur. Si c'est elle qui a été gardée, le Monteur s'en aperçoit au clic suivant,
-l'oublie et te fait choisir de nouveau. Avec **plusieurs VerdierCAM ouverts**, la fenêtre seule ne filme rien : KDE ne
-sait pas lequel prendre, et il peut filmer celui que tu n'utilises pas, caché, dont l'image reste figée. La ligne à
-côté du bouton te le dit d'avance : ferme ceux dont tu ne te sers pas, ou choisis l'écran entier.
+l'oublie et te fait choisir de nouveau. Avec **plusieurs VerdierCAM ouverts**, la boîte de KDE se rouvre à chaque prise,
+et le Monteur te dit avant laquelle choisir, par le titre de sa fenêtre : celui où tu viens de travailler. Si deux
+fenêtres portent le même titre, la boîte ne les distingue pas : ouvre ou enregistre ton document dans le bon VerdierCAM
+(sa fenêtre prend alors le nom du fichier : « VerdierCAM — porte.vcam »), ou choisis l'écran entier.
 
 **Une prise figée se voit pendant la prise** : dans la première minute, le Monteur regarde l'image filmée. Si elle ne
 bouge pas alors que tu travailles dans VerdierCAM, une notification muette te le dit dans les dix premières
-secondes : arrête la prise et vérifie la fenêtre filmée. En écran entier, tout ce qui passe sur l'écran
+secondes : arrête la prise et refais Filmer, la boîte de KDE redemandera la fenêtre. En écran entier, tout ce qui passe sur l'écran
 se voit, le navigateur compris. Dans les deux cas, tes gestes sont notés et les zooms se préparent. Le choix est
 gardé pour les prises suivantes ; au départ, c'est l'écran entier.
 

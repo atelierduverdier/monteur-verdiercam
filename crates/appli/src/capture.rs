@@ -371,6 +371,11 @@ impl Capture {
         self.veille = Some(VeilleImage { gestes, premier, pas, fin, gestes_au_debut: None, prochain: None, regard: None, finie: false });
     }
 
+    /// La prise passe par le portail (la fenêtre choisie dans la boîte de KDE), pas par le nom d'un écran.
+    pub fn par_le_portail(&self) -> bool {
+        self.premier.is_none()
+    }
+
     /// L'image de la prise est figée alors qu'on travaille dans VerdierCAM : vrai une seule fois.
     pub fn image_figee(&mut self) -> bool {
         std::mem::take(&mut self.figee_a_dire)
@@ -632,8 +637,9 @@ pub enum Filme {
     /// L'écran entier de VerdierCAM, par son nom.
     Ecran(String),
     /// Sa fenêtre seule, par le portail ; `monteur_oublie` : le jeton gardé reprenait la fenêtre du Monteur, il a été
-    /// oublié et la boîte de KDE se rouvre.
-    Fenetre { monteur_oublie: bool },
+    /// oublié et la boîte de KDE se rouvre ; `choix` : plusieurs VerdierCAM ouverts, la boîte se rouvre et voici
+    /// laquelle choisir.
+    Fenetre { monteur_oublie: bool, choix: Option<Choix> },
 }
 
 /// L'identité du Monteur pour le bureau (son `.desktop`, l'`app_id` de sa fenêtre).
@@ -689,26 +695,36 @@ pub fn oublier_un_jeton_du_monteur(jeton: &Path) -> bool {
 }
 
 /// PLUSIEURS VERDIERCAM ET LA FENÊTRE SEULE (10/12/2026, deuxième essai de Christophe : deux prises figées de 75 et
-/// 221 s). Trois VerdierCAM étaient ouverts ; le portail a filmé celui de 16 h 11, caché, que KDE ne redessinait plus,
-/// pendant que Christophe travaillait dans celui de 16 h 34. Pour reprendre une fenêtre, KDE ne garde que son
-/// application et son titre (xdg-desktop-portal-kde, `tryMatchWindows`) : à titre égal, la première de sa liste. Le
-/// jeton ne peut donc pas désigner une instance, et la boîte de KDE les montre sous le même nom. Plutôt que de filmer
-/// au hasard, on ne filme pas, et on dit quoi faire. L'écran entier, lui, montre ce qui est à l'écran.
-pub fn plusieurs_verdiercam(nombre: usize) -> String {
-    format!(
-        "{nombre} VerdierCAM sont ouverts. En « Fenêtre seule », KDE ne sait pas lequel filmer : il peut prendre celui que tu n'utilises pas, et la vidéo reste figée. Ferme ceux dont tu ne te sers pas, ou choisis « Écran entier »."
-    )
+/// 221 s ; « il y avait plusieurs sessions du logiciel VerdierCAM et j'ai pris la mauvaise »). La boîte de KDE les
+/// liste par leur titre ; une fois choisie, KDE reprend la fenêtre par son application et son titre seulement
+/// (xdg-desktop-portal-kde, `tryMatchWindows`), à titre égal la première de sa liste. Alors, plusieurs VerdierCAM
+/// ouverts : le jeton est oublié, la boîte se rouvre à chaque prise, et le Monteur dit d'avance laquelle choisir, par
+/// son titre (KWin le donne, avec le processus de chaque fenêtre). Le VerdierCAM suivi est celui dont le journal de
+/// gestes a été écrit en dernier (`noyau::systeme::verdiercam_suivi`). Aucune fenêtre n'est touchée, rien n'est fermé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choix {
+    /// Combien de VerdierCAM sont ouverts.
+    pub nombre: usize,
+    /// Le titre de la fenêtre du VerdierCAM suivi ; `None` : KWin ne l'a pas dit, ou on ne sait pas lequel est suivi.
+    pub titre: Option<String>,
+    /// Une autre fenêtre de VerdierCAM porte le même titre : la boîte de KDE ne les distingue pas.
+    pub meme_titre: bool,
+}
+
+/// `fenetres` : (processus, titre) de chaque fenêtre de VerdierCAM, selon KWin ; `suivi` : le processus suivi.
+pub fn choix_parmi(fenetres: &[(u32, String)], nombre: usize, suivi: Option<u32>) -> Choix {
+    let titre = suivi.and_then(|p| fenetres.iter().find(|f| f.0 == p)).map(|f| f.1.clone()).filter(|t| !t.trim().is_empty());
+    let meme_titre = titre.as_ref().is_some_and(|t| fenetres.iter().filter(|f| &f.1 == t).count() >= 2);
+    Choix { nombre, titre, meme_titre }
 }
 
 /// FILMER VERDIERCAM, SELON LE CADRAGE CHOISI. En écran entier : avec plusieurs écrans, chacun (la souris suivie par
 /// KWin) ; avec un seul, l'écran où KWin voit VerdierCAM, sa place notée pendant la prise ; sans réponse de KWin, le
 /// portail. En fenêtre seule : le portail, quel que soit le nombre d'écrans, et KWin n'est pas interrogé (l'image est
 /// la fenêtre, les gestes y tombent tels que VerdierCAM les note). `jeton` : où le portail garde la fenêtre de VerdierCAM.
-/// `instances` : les VerdierCAM ouverts ; plusieurs en fenêtre seule, rien n'est filmé (`plusieurs_verdiercam`).
-pub fn filmer_verdiercam(dossier: &Path, cadrage: Cadrage, jeton: &Path, instances: usize, avec_decompte: bool) -> Result<(Capture, Filme), String> {
-    if cadrage == Cadrage::FenetreSeule && instances >= 2 {
-        return Err(plusieurs_verdiercam(instances));
-    }
+/// `ouverts` : les processus des VerdierCAM ouverts, `suivi` celui dont on note les gestes ; plusieurs en fenêtre
+/// seule, la boîte de KDE se rouvre et `Choix` dit laquelle prendre.
+pub fn filmer_verdiercam(dossier: &Path, cadrage: Cadrage, jeton: &Path, ouverts: &[u32], suivi: Option<u32>, avec_decompte: bool) -> Result<(Capture, Filme), String> {
     if cadrage == Cadrage::EcranEntier {
         let ecrans = ecrans_branches();
         if ecrans.len() >= 2 {
@@ -734,8 +750,17 @@ pub fn filmer_verdiercam(dossier: &Path, cadrage: Cadrage, jeton: &Path, instanc
             }
         }
     }
+    let choix = (ouverts.len() >= 2).then(|| {
+        // KDE reprendrait l'un d'eux au hasard : le jeton oublié, la boîte se rouvre.
+        let _ = std::fs::remove_file(jeton);
+        #[cfg(target_os = "linux")]
+        let fenetres = crate::place_kwin::releve().map(|r| r.fenetres_verdiercam).unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
+        let fenetres = Vec::new();
+        choix_parmi(&fenetres, ouverts.len(), suivi)
+    });
     let monteur_oublie = oublier_un_jeton_du_monteur(jeton);
-    Capture::lancer(dossier, Some(jeton), avec_decompte).map(|c| (c, Filme::Fenetre { monteur_oublie }))
+    Capture::lancer(dossier, Some(jeton), avec_decompte).map(|c| (c, Filme::Fenetre { monteur_oublie, choix }))
 }
 
 /// Le suivi arrêté, son fichier complet ; `None` sans suivi.
@@ -985,7 +1010,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
             std::env::set_var("MONTEUR2_PLACE", &kwin);
         }
         let jeton = dossier.join("portail-verdiercam");
-        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::EcranEntier, &jeton, 1, false).unwrap();
+        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::EcranEntier, &jeton, &[7], Some(7), false).unwrap();
         let fin = filmer_puis_arreter(&mut c, 1.2); // deux ou trois relevés
         unsafe { std::env::remove_var("MONTEUR2_PLACE") };
         let arguments = std::fs::read_to_string(dossier.join("arguments")).unwrap_or_default();
@@ -1026,7 +1051,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         }
         assert_eq!(ecrans_branches(), ["DP-1", "DP-2"], "le faux enregistreur liste deux écrans");
         let jeton = dossier.join("portail-verdiercam");
-        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, 1, false).unwrap();
+        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, &[7], Some(7), false).unwrap();
         let fin = filmer_puis_arreter(&mut c, 1.2);
         unsafe { std::env::remove_var("MONTEUR2_PLACE") };
         let arguments = std::fs::read_to_string(dossier.join("arguments")).unwrap_or_default();
@@ -1038,7 +1063,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         let place = noyau::ecrans::chemin_place(&prise).exists();
         let (releves, ecrans, restes) = (noms_avec(&dossier, "place"), noms_avec(&dossier, "écrans"), noms_avec(&dossier, "partiel"));
         let _ = std::fs::remove_dir_all(&dossier);
-        assert_eq!(filme, Filme::Fenetre { monteur_oublie: false });
+        assert_eq!(filme, Filme::Fenetre { monteur_oublie: false, choix: None });
         assert_eq!(arguments.lines().count(), 1, "un seul enregistreur, deux écrans ou pas : {arguments}");
         assert!(arguments.starts_with("-w portal "), "la fenêtre par le portail : {arguments}");
         assert!(arguments.contains(&format!("-restore-portal-session yes -portal-session-token-filepath {}", jeton.display())), "le jeton de VerdierCAM : {arguments}");
@@ -1067,7 +1092,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR).
         unsafe { std::env::set_var("MONTEUR2_ECRAN", &faux) };
         let jeton = dossier.join("portail-verdiercam");
-        let (mut portail, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, 1, false).unwrap();
+        let (mut portail, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, &[7], Some(7), false).unwrap();
         let mut ecran = Capture::lancer_ecrans(&dossier, &["DP-1".into()], false).unwrap();
         let tout_de_suite = (portail.boite_kde_en_retard(0.4), ecran.boite_kde_en_retard(0.4));
         std::thread::sleep(Duration::from_millis(600));
@@ -1081,7 +1106,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
             }
         }
         let _ = std::fs::remove_dir_all(&dossier);
-        assert_eq!(filme, Filme::Fenetre { monteur_oublie: false });
+        assert_eq!(filme, Filme::Fenetre { monteur_oublie: false, choix: None });
         assert_eq!(tout_de_suite, (false, false), "avant le seuil, rien");
         assert_eq!(apres, (true, false), "le seuil passé : dit par le portail, jamais pour un écran filmé par son nom");
         assert!(!encore, "une seule fois par prise");
@@ -1134,14 +1159,14 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         std::fs::write(&jeton, "HaaXgUhvHnC_HrySPQoMHA").unwrap();
         let garde = (oublier_un_jeton_du_monteur(&jeton), jeton.exists());
         unsafe { std::env::set_var("MONTEUR2_JETON_KDE", &kde_monteur) };
-        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, 1, false).unwrap();
+        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, &[7], Some(7), false).unwrap();
         let oublie = !jeton.exists();
         let fin = filmer_puis_arreter(&mut c, 0.2);
         unsafe { std::env::remove_var("MONTEUR2_JETON_KDE") };
         let arguments = std::fs::read_to_string(dossier.join("arguments")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dossier);
         assert_eq!(garde, (false, true), "le jeton de VerdierCAM est gardé");
-        assert_eq!(filme, Filme::Fenetre { monteur_oublie: true });
+        assert_eq!(filme, Filme::Fenetre { monteur_oublie: true, choix: None });
         assert!(oublie, "le jeton du Monteur est oublié avant de filmer");
         assert!(arguments.contains("-restore-portal-session yes"), "la boîte de KDE redemandera, puis gardera le bon : {arguments}");
         assert!(matches!(fin, Some(Fin::Prise(..))), "la prise se fait quand même");
@@ -1159,30 +1184,65 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         println!("{} octets ; vise le Monteur : {}", donnees.len(), donnees_kde_visent_le_monteur(&donnees));
     }
 
-    /// PLUSIEURS VERDIERCAM (10/12/2026, deuxième essai de Christophe) : en fenêtre seule, rien n'est filmé et le message
-    /// dit quoi faire ; en écran entier, on filme.
+    /// PLUSIEURS VERDIERCAM (10/12/2026, Christophe : « j'ai pris la mauvaise ») : en fenêtre seule, le jeton gardé
+    /// est oublié pour que la boîte de KDE se rouvre, la prise part par le portail, et le titre de la fenêtre du
+    /// VerdierCAM suivi est rendu (le faux KWin en liste trois). Un seul VerdierCAM : le jeton est gardé, rien à dire.
     #[test]
     #[cfg(target_os = "linux")]
-    fn plusieurs_verdiercam_en_fenetre_seule_rien_n_est_filme() {
+    fn plusieurs_verdiercam_la_boite_se_rouvre_et_dit_laquelle() {
         let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
         let dossier = std::env::temp_dir().join(format!("monteur-plusieurs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dossier);
         std::fs::create_dir_all(&dossier).unwrap();
         let faux = faux_enregistreur(&dossier, &["DP-1"]);
-        // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR).
-        unsafe { std::env::set_var("MONTEUR2_ECRAN", &faux) };
+        let kwin = dossier.join("kwin.json");
+        std::fs::write(&kwin, r#"{"souris":[10,10],"verdiercams":[[2198821,"VerdierCAM"],[2531505,"cuisine.vcam — VerdierCAM"],[2274165,"VerdierCAM"]]}"#).unwrap();
+        let kde = dossier.join("kde");
+        std::fs::write(&kde, donnees_kde("verdiercam", "VerdierCAM")).unwrap();
+        // SAFETY : les contrôles de ce module qui posent ces variables passent un à la fois (ENREGISTREUR).
+        unsafe {
+            std::env::set_var("MONTEUR2_ECRAN", &faux);
+            std::env::set_var("MONTEUR2_PLACE", &kwin);
+            std::env::set_var("MONTEUR2_JETON_KDE", &kde);
+        }
         let jeton = dossier.join("portail-verdiercam");
-        let refus = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, 3, false).err();
-        let rien = !dossier.join("arguments").exists();
-        let mut ecran = filmer_verdiercam(&dossier, Cadrage::EcranEntier, &jeton, 3, false).map(|(c, _)| c);
-        if let Ok(c) = &mut ecran {
+        let ouverts = [2198821, 2274165, 2531505];
+        std::fs::write(&jeton, "jeton-de-16h11\n").unwrap();
+        let mut plusieurs = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, &ouverts, Some(2531505), false);
+        let jeton_oublie = !jeton.exists();
+        let arguments = std::fs::read_to_string(dossier.join("arguments")).unwrap_or_default();
+        if let Ok((c, _)) = &mut plusieurs {
             let _ = filmer_puis_arreter(c, 0.2);
         }
+        std::fs::write(&jeton, "jeton-de-16h34\n").unwrap();
+        let mut un = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, &[2531505], Some(2531505), false);
+        let jeton_garde = jeton.exists();
+        if let Ok((c, _)) = &mut un {
+            let _ = filmer_puis_arreter(c, 0.2);
+        }
+        unsafe {
+            std::env::remove_var("MONTEUR2_PLACE");
+            std::env::remove_var("MONTEUR2_JETON_KDE");
+        }
         let _ = std::fs::remove_dir_all(&dossier);
-        assert_eq!(refus, Some(plusieurs_verdiercam(3)));
-        assert!(rien, "aucun enregistreur lancé");
-        assert!(refus.unwrap().starts_with("3 VerdierCAM sont ouverts."));
-        assert!(ecran.is_ok(), "l'écran entier filme quand même");
+        let attendu = Choix { nombre: 3, titre: Some("cuisine.vcam — VerdierCAM".into()), meme_titre: false };
+        assert_eq!(plusieurs.map(|(_, f)| f), Ok(Filme::Fenetre { monteur_oublie: false, choix: Some(attendu) }));
+        assert!(jeton_oublie, "trois VerdierCAM : le jeton est oublié, la boîte de KDE se rouvre");
+        assert!(arguments.starts_with("-w portal "), "par le portail : {arguments}");
+        assert_eq!(un.map(|(_, f)| f), Ok(Filme::Fenetre { monteur_oublie: false, choix: None }));
+        assert!(jeton_garde, "un seul VerdierCAM : le jeton est gardé");
+    }
+
+    /// Laquelle choisir : le titre du VerdierCAM suivi ; partagé avec un autre, la boîte ne les distingue pas ; suivi
+    /// inconnu ou absent de KWin, pas de titre.
+    #[test]
+    fn le_choix_parmi_plusieurs_verdiercam() {
+        let f = |l: &[(u32, &str)]| l.iter().map(|(p, t)| (*p, t.to_string())).collect::<Vec<_>>();
+        let trois = f(&[(1, "VerdierCAM"), (2, "porte.vcam — VerdierCAM"), (3, "VerdierCAM")]);
+        assert_eq!(choix_parmi(&trois, 3, Some(2)), Choix { nombre: 3, titre: Some("porte.vcam — VerdierCAM".into()), meme_titre: false });
+        assert_eq!(choix_parmi(&trois, 3, Some(3)), Choix { nombre: 3, titre: Some("VerdierCAM".into()), meme_titre: true });
+        assert_eq!(choix_parmi(&trois, 3, None), Choix { nombre: 3, titre: None, meme_titre: false });
+        assert_eq!(choix_parmi(&[], 2, Some(2)), Choix { nombre: 2, titre: None, meme_titre: false });
     }
 
     /// Ce qu'un regard conclut : il faut quatre images clés ; un seul point changé, c'est que ça bouge ; immobile, c'est

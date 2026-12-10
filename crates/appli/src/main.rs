@@ -393,7 +393,7 @@ fn ce_qui_est_filme(fenetre_seule: bool) -> &'static str {
 #[derive(Clone, Copy, Debug)]
 struct Devine {
     ouvert: Option<bool>,
-    /// Les VerdierCAM ouverts : plusieurs, la fenêtre seule ne filme pas (`capture::plusieurs_verdiercam`).
+    /// Les VerdierCAM ouverts : plusieurs, en fenêtre seule la boîte de KDE redemande lequel (`capture::Choix`).
     instances: usize,
     ecrans: usize,
     trouve: bool,
@@ -403,7 +403,7 @@ struct Devine {
 fn ligne_filmer(d: Devine, fenetre_seule: bool) -> String {
     let quoi = ce_qui_est_filme(fenetre_seule);
     if fenetre_seule && !cfg!(windows) && d.instances >= 2 {
-        return format!("{} VerdierCAM ouverts : en fenêtre seule, ferme ceux dont tu ne te sers pas (ou Écran entier)", d.instances);
+        return format!("{} VerdierCAM ouverts : au clic, KDE demandera lequel filmer, le Monteur te dira lequel", d.instances);
     }
     let suite = match () {
         _ if fenetre_seule && !cfg!(windows) && !d.fenetre_gardee => " · la première fois, KDE demande quelle fenêtre".to_string(),
@@ -454,7 +454,8 @@ fn message_filmer_verdiercam(filme: &capture::Filme, fenetre_seule: bool, premie
         capture::Filme::Ecran(ecran) => format!(
             "On filme l'écran de VerdierCAM ({ecran}) en entier : ce que tu montres à côté, le navigateur compris, sera dans la vidéo. Pense à « Ne pas déranger » : les notifications se verraient."
         ),
-        capture::Filme::Fenetre { monteur_oublie } => {
+        capture::Filme::Fenetre { choix: Some(c), .. } => message_choisir_verdiercam(c),
+        capture::Filme::Fenetre { monteur_oublie, choix: None } => {
             let debut = if fenetre_seule {
                 "On filme la fenêtre de VerdierCAM seule : ce que tu poses par-dessus (ton bloc-notes) ne sera pas dans la vidéo."
             } else {
@@ -468,6 +469,32 @@ fn message_filmer_verdiercam(filme: &capture::Filme, fenetre_seule: bool, premie
                 (false, false) => debut.to_string(),
             }
         }
+    }
+}
+
+/// PLUSIEURS VERDIERCAM (10/12/2026, Christophe : « j'ai pris la mauvaise ») : avant la boîte de KDE, lequel choisir.
+#[cfg(not(windows))]
+fn message_choisir_verdiercam(c: &capture::Choix) -> String {
+    let n = c.nombre;
+    let sinon = "Si tu prends le mauvais, le Monteur le verra dans les premières secondes et te le dira.";
+    match (&c.titre, c.meme_titre) {
+        (Some(t), false) => format!("{n} VerdierCAM sont ouverts : KDE va demander lequel filmer. Choisis « {t} » : c'est celui où tu travailles."),
+        (Some(t), true) => format!(
+            "{n} VerdierCAM sont ouverts, et celui où tu travailles porte le même titre qu'un autre (« {t} ») : la boîte de KDE ne les distingue pas. {sinon} Pour être sûr : ouvre ou enregistre ton document dans celui où tu travailles (sa fenêtre prendra le nom du fichier), ou choisis « Écran entier »."
+        ),
+        (None, _) => format!("{n} VerdierCAM sont ouverts : KDE va demander lequel filmer. Choisis celui où tu travailles. {sinon}"),
+    }
+}
+
+/// L'IMAGE FIGÉE PENDANT LA PRISE (10/12/2026) : le message ; filmée par le portail, la fenêtre gardée est oubliée pour
+/// que la boîte de KDE la redemande à la prochaine prise (`jeton`).
+#[cfg(not(windows))]
+fn quand_l_image_est_figee(par_le_portail: bool, jeton: &Path) -> &'static str {
+    if par_le_portail {
+        let _ = std::fs::remove_file(jeton);
+        MESSAGE_IMAGE_FIGEE
+    } else {
+        MESSAGE_IMAGE_FIGEE_ECRAN
     }
 }
 
@@ -601,7 +628,9 @@ const MESSAGE_CHOISIR_FENETRE: &str = "Choisis la fenêtre à filmer.";
 #[cfg(not(windows))]
 const ATTENTE_BOITE_KDE: f64 = 12.0;
 #[cfg(not(windows))]
-const MESSAGE_IMAGE_FIGEE: &str = "L'image filmée ne bouge pas alors que tu travailles dans VerdierCAM : ce n'est sans doute pas la bonne fenêtre (un autre VerdierCAM ouvert, caché ?). Arrête la prise, ferme les VerdierCAM dont tu ne te sers pas, puis Filmer.";
+const MESSAGE_IMAGE_FIGEE: &str = "L'image filmée ne bouge pas alors que tu travailles dans VerdierCAM : ce n'est pas la bonne fenêtre (un autre VerdierCAM ?). Arrête la prise et refais Filmer : KDE redemandera la fenêtre, choisis celle où tu travailles.";
+#[cfg(not(windows))]
+const MESSAGE_IMAGE_FIGEE_ECRAN: &str = "L'image filmée ne bouge pas alors que tu travailles dans VerdierCAM : regarde ce qui est filmé, puis arrête la prise et refais Filmer.";
 #[cfg(not(windows))]
 const MESSAGE_BOITE_KDE: &str = "Toujours pas de boîte pour choisir la fenêtre ? Elle vient de KDE : après une mise à jour, \
      elle peut ne plus s'ouvrir tant qu'on n'a pas redémarré la session. « Annuler le choix », puis redémarre.";
@@ -1570,8 +1599,13 @@ impl Monteur {
         let cadrage = if self.fenetre_seule { capture::Cadrage::FenetreSeule } else { capture::Cadrage::EcranEntier };
         let premiere_fois = !chemin_jeton_verdiercam().exists();
         let gestes = chemin_fiches().with_file_name("gestes");
-        let instances = noyau::systeme::verdiercam_ouvert(&gestes).map_or(0, |o| o.nombre);
-        match capture::filmer_verdiercam(&dossier, cadrage, &chemin_jeton_verdiercam(), instances, true) {
+        // Plusieurs VerdierCAM : le suivi est celui dont le journal de gestes a été écrit en dernier (10/12/2026).
+        #[cfg(target_os = "linux")]
+        let ouverts = noyau::systeme::pids_verdiercam(&gestes);
+        #[cfg(not(target_os = "linux"))]
+        let ouverts: Vec<u32> = Vec::new();
+        let suivi = noyau::systeme::verdiercam_suivi(&gestes, &ouverts);
+        match capture::filmer_verdiercam(&dossier, cadrage, &chemin_jeton_verdiercam(), &ouverts, suivi, true) {
             Ok((mut c, filme)) => {
                 // L'image figée alors qu'on travaille dans VerdierCAM se dit pendant la prise (10/12/2026).
                 c.veiller_l_image(gestes);
@@ -1580,14 +1614,12 @@ impl Monteur {
                 self.raccourci.get_or_insert_with(raccourci::lancer);
                 self.lancer_webcam(&dossier);
                 self.message = message_filmer_verdiercam(&filme, self.fenetre_seule, premiere_fois);
-            }
-            Err(e) => {
-                // Le bouton du nanoKONTROL2 filme aussi, la fenêtre du Monteur cachée : la notification le dit.
-                if instances >= 2 && self.fenetre_seule {
-                    notification::montrer("Rien n'est filmé", &e);
+                // Le bouton du nanoKONTROL2 filme aussi, la fenêtre du Monteur cachée : lequel choisir, en notification.
+                if matches!(filme, capture::Filme::Fenetre { choix: Some(_), .. }) {
+                    notification::montrer("Quel VerdierCAM filmer", &self.message);
                 }
-                self.message = e;
             }
+            Err(e) => self.message = e,
         }
     }
 
@@ -1766,9 +1798,12 @@ impl Monteur {
         // L'IMAGE FIGÉE PENDANT LA PRISE (10/12/2026, deuxième essai de Christophe : 75 et 221 s figées, rien ne l'a
         // dit). La fenêtre du Monteur est souvent cachée pendant qu'on filme : la notification muette le dit.
         #[cfg(not(windows))]
-        if self.capture.as_mut().is_some_and(capture::Capture::image_figee) {
-            self.message = MESSAGE_IMAGE_FIGEE.into();
-            notification::montrer("La prise est figée", MESSAGE_IMAGE_FIGEE);
+        if let Some(c) = self.capture.as_mut()
+            && c.image_figee()
+        {
+            let message = quand_l_image_est_figee(c.par_le_portail(), &chemin_jeton_verdiercam());
+            self.message = message.into();
+            notification::montrer("La prise est figée", message);
         }
         if self.capture.is_some() {
             self.suivre_demande_journal();
@@ -3839,10 +3874,39 @@ exit 1
         let premiere = ligne_filmer(Devine { fenetre_gardee: false, ..d(None, 1, true) }, true);
         assert_eq!(premiere.contains("la première fois, KDE demande quelle fenêtre"), !cfg!(windows), "{premiere}");
         assert!(!ligne_filmer(Devine { fenetre_gardee: false, ..d(None, 1, true) }, false).contains("KDE"));
-        // Plusieurs VerdierCAM ouverts (10/12/2026) : en fenêtre seule, la ligne dit de fermer les autres ; l'écran
-        // entier n'en dit rien.
+        // Plusieurs VerdierCAM ouverts (10/12/2026) : en fenêtre seule, la ligne prévient que KDE demandera lequel ;
+        // l'écran entier n'en dit rien.
         let trois = Devine { instances: 3, ..d(Some(true), 1, true) };
-        assert_eq!(ligne_filmer(trois, true).starts_with("3 VerdierCAM ouverts : en fenêtre seule, ferme"), !cfg!(windows), "{}", ligne_filmer(trois, true));
+        assert_eq!(ligne_filmer(trois, true).starts_with("3 VerdierCAM ouverts : au clic, KDE demandera lequel filmer"), !cfg!(windows), "{}", ligne_filmer(trois, true));
         assert_eq!(ligne_filmer(trois, false), format!("VerdierCAM ouvert : {e}, gestes notés"));
+    }
+
+    /// Plusieurs VerdierCAM (10/12/2026) : le message dit lequel choisir par son titre, ou pourquoi on ne peut pas.
+    #[test]
+    #[cfg(not(windows))]
+    fn le_message_dit_quel_verdiercam_choisir() {
+        let choix = |titre: Option<&str>, meme_titre| capture::Choix { nombre: 3, titre: titre.map(str::to_string), meme_titre };
+        let m = |c| message_filmer_verdiercam(&capture::Filme::Fenetre { monteur_oublie: false, choix: Some(c) }, true, false);
+        assert_eq!(m(choix(Some("porte.vcam — VerdierCAM"), false)), "3 VerdierCAM sont ouverts : KDE va demander lequel filmer. Choisis « porte.vcam — VerdierCAM » : c'est celui où tu travailles.");
+        assert!(m(choix(Some("VerdierCAM"), true)).contains("la boîte de KDE ne les distingue pas"));
+        assert!(m(choix(None, false)).contains("Choisis celui où tu travailles"));
+        // Un seul VerdierCAM : le message d'avant.
+        assert!(message_filmer_verdiercam(&capture::Filme::Fenetre { monteur_oublie: false, choix: None }, true, false).starts_with("On filme la fenêtre de VerdierCAM seule"));
+    }
+
+    /// L'image figée filmée par le portail : la fenêtre gardée est oubliée, la boîte de KDE la redemandera ; l'écran
+    /// filmé par son nom n'a pas de jeton à oublier.
+    #[test]
+    #[cfg(not(windows))]
+    fn l_image_figee_fait_rechoisir_la_fenetre() {
+        let jeton = std::env::temp_dir().join(format!("monteur-figee-jeton-{}", std::process::id()));
+        std::fs::write(&jeton, "jeton").unwrap();
+        assert_eq!(quand_l_image_est_figee(false, &jeton), MESSAGE_IMAGE_FIGEE_ECRAN);
+        let garde = jeton.exists();
+        assert_eq!(quand_l_image_est_figee(true, &jeton), MESSAGE_IMAGE_FIGEE);
+        let oublie = !jeton.exists();
+        let _ = std::fs::remove_file(&jeton);
+        assert!(garde, "l'écran entier : le jeton reste");
+        assert!(oublie, "la fenêtre seule figée : le jeton est oublié");
     }
 }

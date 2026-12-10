@@ -509,6 +509,9 @@ pub struct Releve {
     pub ecran_souris: Option<String>,
     /// Chaque écran du bureau : son nom et sa place en points (idée 14 : de quel côté de son écran est la souris).
     pub ecrans: Vec<(String, [f64; 4])>,
+    /// Chaque fenêtre principale de VerdierCAM ouverte : son processus et son titre (10/12/2026 : plusieurs
+    /// VerdierCAM, dire lequel choisir dans la boîte de KDE). Pas noté dans le fichier `place`.
+    pub fenetres_verdiercam: Vec<(u32, String)>,
 }
 
 fn quatre(v: Option<&Value>) -> Option<[f64; 4]> {
@@ -543,6 +546,18 @@ impl Releve {
                             let a = e.as_array()?;
                             let nom = a.first()?.as_str()?.to_string();
                             Some((nom, quatre(Some(&Value::Array(a[1..].to_vec())))?))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            fenetres_verdiercam: o
+                .get("verdiercams")
+                .and_then(Value::as_array)
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|e| {
+                            let a = e.as_array()?;
+                            Some((u32::try_from(a.first()?.as_u64()?).ok()?, a.get(1)?.as_str()?.to_string()))
                         })
                         .collect()
                 })
@@ -798,5 +813,13 @@ mod tests {
         let bouts = bouts_avec_medaillon(&[m(0.0, 5.0, 0), m(5.0, 9.0, 1)], &[], 0.0, &sources);
         assert_eq!(bouts.iter().map(|b| (b.autre, b.cote)).collect::<Vec<_>>(), vec![(1, Cote::Droite), (0, Cote::Droite)]);
         assert_eq!(taille_medaillon(1920), (480, 32));
+    }
+
+    /// Chaque fenêtre de VerdierCAM, son processus et son titre (10/12/2026, plusieurs VerdierCAM) ; absent, rien.
+    #[test]
+    fn les_fenetres_de_verdiercam_se_lisent() {
+        let r = releve(1.0, r#"{"souris":[1,1],"verdiercams":[[2198821,"VerdierCAM"],[2531505,"porte.vcam — VerdierCAM"],["x","y"]]}"#);
+        assert_eq!(r.fenetres_verdiercam, [(2198821, "VerdierCAM".to_string()), (2531505, "porte.vcam — VerdierCAM".to_string())]);
+        assert!(releve(1.0, r#"{"souris":[1,1]}"#).fenetres_verdiercam.is_empty());
     }
 }
