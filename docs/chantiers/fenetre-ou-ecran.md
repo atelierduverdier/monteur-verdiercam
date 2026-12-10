@@ -70,12 +70,13 @@ l'un sous l'autre à côté du bouton, à sa hauteur ; la ligne change dès le c
 des deux écrans (07/12/2026) et il est dans `claude/une-video-un-dossier`, la version de la barre des tâches. Le faux enregistreur des
 contrôles liste désormais des modes de webcam comme le vrai.
 
-**Trouvé en route, pas corrigé ici** :
+**Trouvé en route** :
 
-- La construction pour Windows ne passe plus : le menu « Deux écrans : l'autre en médaillon » (idée 14) appelle
+- La construction pour Windows ne passait plus : le menu « Deux écrans : l'autre en médaillon » (idée 14) appelle
   `capture::medaillon_choisi` et `capture::chemin_medaillon`, qui n'existent que sous Linux (`capture.rs`, pas
-  `capture_windows.rs`). Déjà ainsi dans `c8677d2`. Avec ces deux fonctions posées pour l'essai dans
-  `capture_windows.rs`, le code de ce chantier passe `cargo check` pour Windows.
+  `capture_windows.rs`). Déjà ainsi dans `c8677d2`. **Corrigé le 10/12/2026** à la demande de Christophe : le menu
+  n'est plus montré sous Windows, où les deux écrans ne sont pas encore filmés (`deux-ecrans.md`, étape 4) ;
+  `cargo check` pour Windows passe.
 - `preparation_comme_le_monteur1` (noyau) échoue dans un arbre de travail git : `reference.json` contient en dur le
   chemin du dépôt principal. Il ne passe que dans `/home/christophe/Projets/logiciels/monteur-rs`.
 
