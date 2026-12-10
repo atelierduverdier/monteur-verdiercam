@@ -261,9 +261,11 @@ struct Monteur {
     fenetre_rendre: bool,
     pre_choisi: usize,
     reels: Option<Reels>,
-    /// La ligne à côté de Filmer (idée 3), et quand elle a été devinée ; la suivante, en cours.
-    devine: Option<(std::time::Instant, String)>,
-    devine_recu: Option<Receiver<String>>,
+    /// Ce que sait la ligne à côté de Filmer (idée 3), et quand ce fut deviné ; la suivante, en cours.
+    devine: Option<(std::time::Instant, Devine)>,
+    devine_recu: Option<Receiver<Devine>>,
+    /// Filmer VerdierCAM : sa fenêtre seule plutôt que son écran entier (Linux ; gardé dans `fenetre-seule`).
+    fenetre_seule: bool,
     voix: voix::FenetreVoix,
     /// L'écran en train d'être filmé.
     capture: Option<capture::Capture>,
@@ -375,31 +377,85 @@ fn ranger_webcam(video: &Path, debut: f64, webcam: Result<(PathBuf, f64), String
 /// qu'un clic va faire. `ouvert` : VerdierCAM déjà ouvert, et s'il note déjà ses gestes ; `ecrans` : les écrans
 /// branchés ; `trouve` : le Monteur sait où est VerdierCAM.
 ///
-/// Sous Linux, depuis l'idée 16, c'est son écran entier qui est filmé (le navigateur passé devant se voit) ; sous
-/// Windows, toujours sa fenêtre.
-const CE_QUI_EST_FILME: &str = if cfg!(windows) { "sa fenêtre" } else { "son écran" };
+/// Sous Linux, depuis l'idée 16, c'est son écran entier qui est filmé (le navigateur passé devant se voit), ou sa
+/// fenêtre seule si on l'a choisi à côté du bouton (10/12/2026, `docs/chantiers/fenetre-ou-ecran.md` : le bloc-notes
+/// posé par-dessus ne se voit pas) ; sous Windows, toujours sa fenêtre.
+fn ce_qui_est_filme(fenetre_seule: bool) -> &'static str {
+    match (cfg!(windows), fenetre_seule) {
+        (true, _) => "sa fenêtre",
+        (false, true) => "sa fenêtre seule",
+        (false, false) => "son écran entier",
+    }
+}
 
-fn ligne_filmer(ouvert: Option<bool>, ecrans: usize, trouve: bool) -> String {
-    let suite = if ecrans >= 2 { format!(" · {ecrans} écrans : la vidéo suivra ta souris") } else { String::new() };
-    match ouvert {
-        Some(true) => format!("VerdierCAM ouvert : {CE_QUI_EST_FILME}, gestes notés{suite}"),
-        Some(false) => format!("VerdierCAM ouvert : {CE_QUI_EST_FILME}, on lui demande ses gestes{suite}"),
-        None if trouve => format!("VerdierCAM lancé et filmé{suite}"),
+/// Ce que la ligne de Filmer sait du poste, deviné en fond : VerdierCAM ouvert (et s'il note ses gestes), les écrans
+/// branchés, VerdierCAM trouvé, et sa fenêtre déjà gardée par le portail.
+#[derive(Clone, Copy, Debug)]
+struct Devine {
+    ouvert: Option<bool>,
+    ecrans: usize,
+    trouve: bool,
+    fenetre_gardee: bool,
+}
+
+fn ligne_filmer(d: Devine, fenetre_seule: bool) -> String {
+    let quoi = ce_qui_est_filme(fenetre_seule);
+    let suite = match () {
+        _ if fenetre_seule && !cfg!(windows) && !d.fenetre_gardee => " · la première fois, KDE demande quelle fenêtre".to_string(),
+        _ if !fenetre_seule && d.ecrans >= 2 => format!(" · {} écrans : la vidéo suivra ta souris", d.ecrans),
+        _ => String::new(),
+    };
+    match d.ouvert {
+        Some(true) => format!("VerdierCAM ouvert : {quoi}, gestes notés{suite}"),
+        Some(false) => format!("VerdierCAM ouvert : {quoi}, on lui demande ses gestes{suite}"),
+        None if d.trouve => format!("VerdierCAM lancé et filmé : {quoi}{suite}"),
         None => "VerdierCAM introuvable : un clic demande où il est".into(),
     }
 }
 
 /// Ce que Filmer va faire, lu sur ce poste. Lent (l'enregistreur liste les écrans) : appelé en fond.
 #[cfg(not(windows))]
-fn deviner_filmer(gestes: &Path) -> String {
-    ligne_filmer(noyau::systeme::verdiercam_ouvert(gestes).map(|o| o.note), capture::ecrans_branches().len(), noyau::systeme::verdiercam().exists())
+fn deviner_filmer(gestes: &Path) -> Devine {
+    Devine {
+        ouvert: noyau::systeme::verdiercam_ouvert(gestes).map(|o| o.note),
+        ecrans: capture::ecrans_branches().len(),
+        trouve: noyau::systeme::verdiercam().exists(),
+        fenetre_gardee: chemin_jeton_verdiercam().exists(),
+    }
 }
 
 /// Sous Windows, un seul écran est filmé ; un VerdierCAM ouvert reçoit la demande de journal.
 #[cfg(windows)]
-fn deviner_filmer(_gestes: &Path) -> String {
+fn deviner_filmer(_gestes: &Path) -> Devine {
     let ouvert = capture::fenetre_du_programme(&nom_verdiercam()).map(|_| false);
-    ligne_filmer(ouvert, 1, noyau::systeme::verdiercam().exists())
+    Devine { ouvert, ecrans: 1, trouve: noyau::systeme::verdiercam().exists(), fenetre_gardee: true }
+}
+
+/// Le choix « Fenêtre seule » gardé (Linux) ; la première fois, l'écran entier. Sous Windows, toujours la fenêtre.
+fn fenetre_seule_gardee() -> bool {
+    #[cfg(not(windows))]
+    return capture::cadrage_garde(&capture::chemin_fenetre_seule()) == capture::Cadrage::FenetreSeule;
+    #[cfg(windows)]
+    true
+}
+
+/// Le message quand Filmer VerdierCAM a démarré : ce qui est filmé, et ce qui ne le sera pas.
+#[cfg(not(windows))]
+fn message_filmer_verdiercam(filme: &capture::Filme, fenetre_seule: bool, premiere_fois: bool) -> String {
+    match filme {
+        capture::Filme::Ecrans(ecrans) => format!("On filme VerdierCAM sur {} écrans ({}) : la vidéo suivra la souris de l'un à l'autre.", ecrans.len(), ecrans.join(", ")),
+        capture::Filme::Ecran(ecran) => format!(
+            "On filme l'écran de VerdierCAM ({ecran}) en entier : ce que tu montres à côté, le navigateur compris, sera dans la vidéo. Pense à « Ne pas déranger » : les notifications se verraient."
+        ),
+        capture::Filme::Fenetre => {
+            let debut = if fenetre_seule {
+                "On filme la fenêtre de VerdierCAM seule : ce que tu poses par-dessus (ton bloc-notes) ne sera pas dans la vidéo."
+            } else {
+                "On filme VerdierCAM."
+            };
+            if premiere_fois { format!("{debut} La toute première fois, choisis sa fenêtre : elle sera reprise ensuite.") } else { debut.to_string() }
+        }
+    }
 }
 
 /// La fin du message quand on filme un VerdierCAM déjà ouvert.
@@ -634,6 +690,7 @@ impl Monteur {
             reels: None,
             devine: None,
             devine_recu: None,
+            fenetre_seule: fenetre_seule_gardee(),
             voix: voix::FenetreVoix::new(&chemin_voix()),
             capture: None,
             capture_prevue: None,
@@ -1467,7 +1524,8 @@ impl Monteur {
         let Some(ouvert) = noyau::systeme::verdiercam_ouvert(gestes) else { return false };
         self.filmer_fenetre_verdiercam();
         if self.capture.is_some() {
-            self.message = format!("VerdierCAM est déjà ouvert : on filme sa fenêtre. {}", self.demander_journal(ouvert.note, gestes, ouvert.pid));
+            let filme = std::mem::take(&mut self.message);
+            self.message = format!("VerdierCAM est déjà ouvert. {filme} {}", self.demander_journal(ouvert.note, gestes, ouvert.pid));
         }
         true
     }
@@ -1479,59 +1537,32 @@ impl Monteur {
     ///
     /// DEUX ÉCRANS (07/12/2026, `docs/deux-ecrans.md`) : quand plusieurs sont branchés, chacun est filmé à part, sans
     /// la boîte, et la vidéo collée à l'arrêt suit la souris (la 3D à côté de VerdierCAM sur le deuxième écran).
+    ///
+    /// UN SEUL ÉCRAN, SANS LA BOÎTE (07/12/2026, idée 2), ET EN ENTIER (08/12/2026, idée 16 : « parfois je dois passer
+    /// sous le navigateur […] Mais du coup, ça se voit pas ») : KWin dit sur quel écran est VerdierCAM, l'enregistreur
+    /// filme cet écran entier par son nom, et KWin note pendant la prise où sont sa fenêtre et la souris. Sans réponse
+    /// de KWin, le portail, comme avant.
+    ///
+    /// FENÊTRE SEULE (10/12/2026, `docs/chantiers/fenetre-ou-ecran.md`, Christophe : « si ça me filme tout l'écran, bah
+    /// on va tout voir ») : choisie à côté du bouton, c'est le portail, un ou deux écrans : son bloc-notes posé
+    /// par-dessus n'est pas filmé. Le choix se fait dans `capture::filmer_verdiercam`.
     #[cfg(not(windows))]
     fn filmer_fenetre_verdiercam(&mut self) {
-        let ecrans = capture::ecrans_branches();
-        if ecrans.len() >= 2 && self.capture.is_none() {
-            let dossier = self.dossier.chemin.clone();
-            match capture::Capture::lancer_ecrans(&dossier, &ecrans, true) {
-                Ok(mut c) => {
-                    // La souris suivie par KWin, même hors de VerdierCAM (idée 16) ; le premier relevé vient du fil.
-                    #[cfg(target_os = "linux")]
-                    c.noter_la_place(None);
-                    self.capture = Some(c);
-                    self.capture_simple = false;
-                    self.raccourci.get_or_insert_with(raccourci::lancer);
-                    self.lancer_webcam(&dossier);
-                    self.message = format!(
-                        "On filme VerdierCAM sur {} écrans ({}) : la vidéo suivra la souris de l'un à l'autre.",
-                        ecrans.len(),
-                        ecrans.join(", ")
-                    );
-                }
-                Err(e) => self.message = e,
-            }
+        if self.capture.is_some() {
             return;
         }
-        // UN SEUL ÉCRAN, SANS LA BOÎTE (07/12/2026, idée 2), ET EN ENTIER (08/12/2026, idée 16 : « parfois je dois passer
-        // sous le navigateur […] Mais du coup, ça se voit pas ») : KWin dit sur quel écran est VerdierCAM, l'enregistreur
-        // filme cet écran entier par son nom, et KWin note pendant la prise où sont sa fenêtre et la souris : ses gestes
-        // y seront décalés. VerdierCAM qui démarre à peine, sans fenêtre encore : l'écran de la souris ; les relevés
-        // trouveront sa fenêtre dès qu'elle paraît. Sans réponse de KWin, le portail, comme avant.
-        #[cfg(target_os = "linux")]
-        if self.capture.is_none()
-            && let Some(r) = place_kwin::releve()
-            && let Some(ecran) = r.ecran.clone().or_else(|| r.ecran_souris.clone()).or_else(|| ecrans.first().cloned())
-        {
-            let dossier = self.dossier.chemin.clone();
-            match capture::Capture::lancer_ecrans(&dossier, std::slice::from_ref(&ecran), true) {
-                Ok(mut c) => {
-                    c.noter_la_place(Some(r));
-                    self.capture = Some(c);
-                    self.capture_simple = false;
-                    self.raccourci.get_or_insert_with(raccourci::lancer);
-                    self.lancer_webcam(&dossier);
-                    self.message = format!(
-                        "On filme l'écran de VerdierCAM ({ecran}) en entier : ce que tu montres à côté, le navigateur compris, sera dans la vidéo. Pense à « Ne pas déranger » : les notifications se verraient."
-                    );
-                    return;
-                }
-                Err(e) => eprintln!("écran de VerdierCAM non filmé ({e}) : le portail prend le relais"),
+        let dossier = self.dossier.chemin.clone();
+        let cadrage = if self.fenetre_seule { capture::Cadrage::FenetreSeule } else { capture::Cadrage::EcranEntier };
+        let premiere_fois = !chemin_jeton_verdiercam().exists();
+        match capture::filmer_verdiercam(&dossier, cadrage, &chemin_jeton_verdiercam(), true) {
+            Ok((c, filme)) => {
+                self.capture = Some(c);
+                self.capture_simple = false;
+                self.raccourci.get_or_insert_with(raccourci::lancer);
+                self.lancer_webcam(&dossier);
+                self.message = message_filmer_verdiercam(&filme, self.fenetre_seule, premiere_fois);
             }
-        }
-        self.lancer_capture_portail(false, Some(&chemin_jeton_verdiercam()));
-        if self.capture.is_some() {
-            self.message = "On filme VerdierCAM. La toute première fois, choisis sa fenêtre : elle sera reprise ensuite.".into();
+            Err(e) => self.message = e,
         }
     }
 
@@ -2203,14 +2234,21 @@ impl Monteur {
             // UN SEUL BOUTON (07/12/2026, idée 3) : il filme VerdierCAM, et la ligne à côté dit comment. Une autre
             // fenêtre ou tout l'écran : Fichier › Filmer une autre fenêtre ou tout l'écran.
             self.suivre_devine();
-            if outil(ui, "##filmer", Icone::Filmer, "Filmer", charte::ERREUR, Allure::Simple, "Filme VerdierCAM : lancé s'il n'est pas ouvert, sa fenêtre telle quelle s'il l'est. Ses gestes sont notés pour préparer le montage. Une autre fenêtre : menu Fichier.") {
+            if outil(ui, "##filmer", Icone::Filmer, "Filmer", charte::ERREUR, Allure::Simple, "Filme VerdierCAM : lancé s'il n'est pas ouvert, tel quel s'il l'est. Ses gestes sont notés pour préparer le montage. Une autre fenêtre : menu Fichier.") {
                 self.filmer();
             }
-            if let Some((_, ligne)) = &self.devine {
+            // FENÊTRE SEULE OU ÉCRAN ENTIER (10/12/2026, `docs/chantiers/fenetre-ou-ecran.md`) : l'un sous l'autre, à la
+            // hauteur du bouton. Pas sous Windows : la fenêtre y est toujours filmée seule.
+            #[cfg(not(windows))]
+            {
+                ui.same_line();
+                self.choix_cadrage(ui);
+            }
+            if let Some((_, d)) = &self.devine {
                 ui.same_line();
                 let p = ui.cursor_pos();
                 ui.set_cursor_pos([p[0], p[1] + 7.0]);
-                ui.text_colored(charte::c(charte::TEXT_2), ligne);
+                ui.text_colored(charte::c(charte::TEXT_2), ligne_filmer(*d, self.fenetre_seule));
             }
         }
         let Some(p) = &mut self.prise else { return };
@@ -2224,12 +2262,50 @@ impl Monteur {
         }
     }
 
+    /// Les deux choix à côté de Filmer : « Fenêtre seule », « Écran entier ». Le choix est gardé pour les prises
+    /// suivantes ; la ligne le dit tout de suite.
+    #[cfg(not(windows))]
+    fn choix_cadrage(&mut self, ui: &Ui) {
+        let _serre = ui.push_style_var(StyleVar::ItemSpacing([8.0, 2.0]));
+        let _petit = ui.push_style_var(StyleVar::FramePadding([2.0, 2.0]));
+        let mut choisi = None;
+        ui.group(|| {
+            if ui.radio_button_bool("Fenêtre seule", self.fenetre_seule) {
+                choisi = Some(true);
+            }
+            if ui.is_item_hovered() {
+                ui.tooltip_text("Seulement la fenêtre de VerdierCAM : ce que tu poses par-dessus (ton bloc-notes) n'est pas filmé.");
+            }
+            if ui.radio_button_bool("Écran entier", !self.fenetre_seule) {
+                choisi = Some(false);
+            }
+            if ui.is_item_hovered() {
+                ui.tooltip_text("Tout l'écran où est VerdierCAM : le navigateur passé devant se voit, les notifications aussi.");
+            }
+        });
+        if let Some(seule) = choisi {
+            self.choisir_cadrage(seule);
+        }
+    }
+
+    /// Fenêtre seule (`true`) ou écran entier, gardé pour les prises suivantes.
+    #[cfg(not(windows))]
+    fn choisir_cadrage(&mut self, seule: bool) {
+        let cadrage = if seule { capture::Cadrage::FenetreSeule } else { capture::Cadrage::EcranEntier };
+        self.fenetre_seule = seule;
+        self.message = match capture::garder_cadrage(&capture::chemin_fenetre_seule(), cadrage) {
+            Err(e) => format!("Le choix vaut pour cette fois, il ne s'écrit pas : {e}"),
+            Ok(()) if seule => "Filmer : la fenêtre de VerdierCAM seule. Ce que tu poses par-dessus ne sera pas dans la vidéo.".into(),
+            Ok(()) => "Filmer : l'écran entier de VerdierCAM. Le navigateur passé devant se verra, les notifications aussi.".into(),
+        };
+    }
+
     /// La ligne à côté de Filmer, devinée en fond toutes les 2 s.
     fn suivre_devine(&mut self) {
         if let Some(r) = &self.devine_recu
-            && let Ok(ligne) = r.try_recv()
+            && let Ok(d) = r.try_recv()
         {
-            self.devine = Some((std::time::Instant::now(), ligne));
+            self.devine = Some((std::time::Instant::now(), d));
             self.devine_recu = None;
         }
         let vieille = self.devine.as_ref().is_none_or(|(quand, _)| quand.elapsed().as_secs_f64() >= 2.0);
@@ -3701,16 +3777,30 @@ exit 1
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// UN SEUL BOUTON FILMER (idée 3) : la ligne dit le bon cas.
+    /// UN SEUL BOUTON FILMER (idée 3) : la ligne dit le bon cas ; et depuis le 10/12/2026, ce qui va être filmé, la
+    /// fenêtre seule ou l'écran entier (`docs/chantiers/fenetre-ou-ecran.md`).
     #[test]
     fn la_ligne_de_filmer_dit_le_bon_cas() {
-        let f = CE_QUI_EST_FILME;
-        assert_eq!(f, if cfg!(windows) { "sa fenêtre" } else { "son écran" });
-        assert_eq!(ligne_filmer(Some(true), 1, true), format!("VerdierCAM ouvert : {f}, gestes notés"));
-        assert_eq!(ligne_filmer(Some(false), 1, true), format!("VerdierCAM ouvert : {f}, on lui demande ses gestes"));
-        assert_eq!(ligne_filmer(None, 1, true), "VerdierCAM lancé et filmé");
-        assert_eq!(ligne_filmer(None, 2, true), "VerdierCAM lancé et filmé · 2 écrans : la vidéo suivra ta souris");
-        assert_eq!(ligne_filmer(Some(true), 2, true), format!("VerdierCAM ouvert : {f}, gestes notés · 2 écrans : la vidéo suivra ta souris"));
-        assert!(ligne_filmer(None, 1, false).starts_with("VerdierCAM introuvable"));
+        let d = |ouvert, ecrans, trouve| Devine { ouvert, ecrans, trouve, fenetre_gardee: true };
+        let (e, f) = (ce_qui_est_filme(false), ce_qui_est_filme(true));
+        if cfg!(windows) {
+            assert_eq!((e, f), ("sa fenêtre", "sa fenêtre"));
+        } else {
+            assert_eq!((e, f), ("son écran entier", "sa fenêtre seule"));
+        }
+        assert_eq!(ligne_filmer(d(Some(true), 1, true), false), format!("VerdierCAM ouvert : {e}, gestes notés"));
+        assert_eq!(ligne_filmer(d(Some(false), 1, true), false), format!("VerdierCAM ouvert : {e}, on lui demande ses gestes"));
+        assert_eq!(ligne_filmer(d(None, 1, true), false), format!("VerdierCAM lancé et filmé : {e}"));
+        assert_eq!(ligne_filmer(d(None, 2, true), false), format!("VerdierCAM lancé et filmé : {e} · 2 écrans : la vidéo suivra ta souris"));
+        assert_eq!(ligne_filmer(d(Some(true), 2, true), false), format!("VerdierCAM ouvert : {e}, gestes notés · 2 écrans : la vidéo suivra ta souris"));
+        assert!(ligne_filmer(d(None, 1, false), false).starts_with("VerdierCAM introuvable"));
+        // Fenêtre seule : deux écrans n'y changent rien, la fenêtre suffit.
+        assert_eq!(ligne_filmer(d(Some(true), 1, true), true), format!("VerdierCAM ouvert : {f}, gestes notés"));
+        assert_eq!(ligne_filmer(d(Some(true), 2, true), true), format!("VerdierCAM ouvert : {f}, gestes notés"));
+        assert_eq!(ligne_filmer(d(None, 2, true), true), format!("VerdierCAM lancé et filmé : {f}"));
+        // Sa fenêtre pas encore gardée par le portail : KDE la demandera une fois (sous Linux).
+        let premiere = ligne_filmer(Devine { fenetre_gardee: false, ..d(None, 1, true) }, true);
+        assert_eq!(premiere.contains("la première fois, KDE demande quelle fenêtre"), !cfg!(windows), "{premiere}");
+        assert!(!ligne_filmer(Devine { fenetre_gardee: false, ..d(None, 1, true) }, false).contains("KDE"));
     }
 }
