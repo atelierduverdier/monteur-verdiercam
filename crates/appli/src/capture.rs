@@ -91,6 +91,10 @@ fn enregistreur() -> std::ffi::OsString {
 }
 
 /// Les écrans branchés, par leur nom pour le système (`DP-1`), tels que l'enregistreur sait les filmer sans le portail.
+///
+/// LES CAMÉRAS NE SONT PAS DES ÉCRANS (10/12/2026) : l'enregistreur liste aussi chaque mode de la webcam
+/// (`/dev/video0|2304x1536@2hz|yuyv`, 129 lignes pour la C920 de l'atelier). Prises pour des écrans, elles faisaient
+/// croire à 130 écrans, et Filmer en écran entier aurait lancé un enregistreur par ligne.
 pub fn ecrans_branches() -> Vec<String> {
     let Ok(s) = noyau::systeme::commande(enregistreur()).arg("--list-capture-options").stdin(Stdio::null()).stderr(Stdio::null()).output() else {
         return Vec::new();
@@ -99,7 +103,7 @@ pub fn ecrans_branches() -> Vec<String> {
         .lines()
         .filter_map(|l| l.split_once('|'))
         .map(|(nom, _)| nom.trim().to_string())
-        .filter(|nom| !nom.is_empty())
+        .filter(|nom| !nom.is_empty() && !nom.starts_with("/dev/"))
         .collect()
 }
 
@@ -667,7 +671,8 @@ mod tests {
         assert!(fin.is_some(), "l'enregistreur sourd tourne encore 15 s après « Arrêter »");
     }
 
-    /// Un faux enregistreur : il donne `ecrans` à `--list-capture-options`, note les arguments de chaque prise (une
+    /// Un faux enregistreur : il donne `ecrans` à `--list-capture-options`, suivis comme le vrai de la région et des
+    /// modes d'une webcam, qui ne sont pas des écrans ; il note les arguments de chaque prise (une
     /// ligne par enregistreur lancé), sa première image tout de suite (la fenêtre choisie, pour le portail), puis à
     /// SIGINT une vidéo de 3 s, rouge, avec deux pistes de son.
     fn faux_enregistreur(dossier: &Path, ecrans: &[&str]) -> PathBuf {
@@ -677,7 +682,7 @@ mod tests {
             &faux,
             format!(
                 r#"#!/bin/sh
-if [ "$1" = "--list-capture-options" ]; then printf '{liste}portal\n'; exit 0; fi
+if [ "$1" = "--list-capture-options" ]; then printf '{liste}region\n/dev/video0|2304x1536@2hz|yuyv\n/dev/video0|1920x1080@30hz|mjpeg\nportal\n'; exit 0; fi
 echo "$@" >> "$(dirname "$0")/arguments"
 o=""
 while [ $# -gt 0 ]; do case "$1" in -o) o="$2"; shift;; esac; shift; done
