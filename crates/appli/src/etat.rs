@@ -690,9 +690,16 @@ fn preparer(video: &Path, mut m: Montage) -> Result<Prepare, String> {
     }
     let gris = image?;
     let mouvement = analyse::mouvement_image(&gris.stdout);
-    let dossiers = noyau::rangement::dossiers_du_journal(video, &noyau::systeme::donnees().join("gestes"));
+    let gestes = noyau::systeme::donnees().join("gestes");
+    let dossiers = noyau::rangement::dossiers_du_journal(video, &gestes);
     let j = journal::trouver_journal(video, m.duree, &dossiers);
     let mut compte = Vec::new();
+    // Dans un projet rangé, le journal brut y est copié : le dossier tient tout seul.
+    if let Some(j) = &j
+        && journal::copier_dans_le_projet(video, &j.chemin, &gestes).is_some()
+    {
+        compte.push("journal des gestes copié dans le projet".to_string());
+    }
     if let Some(j) = &j {
         if !j.filme_par_verdiercam() && m.reglages.calage_auto && !mouvement.is_empty() {
             let clics = analyse::instants_actifs(j, j.decalage(video, m.duree), true);

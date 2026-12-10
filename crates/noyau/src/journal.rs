@@ -153,7 +153,9 @@ pub fn trouver_journal(video: &Path, duree: f64, dossiers: &[PathBuf]) -> Option
                     .is_some_and(|n| n.starts_with("gestes ") && n.ends_with(".jsonl"))
             })
             .collect();
-        chemins.sort();
+        // Dans un même dossier, les journaux traduits d'abord : à recouvrement égal, ils gagnent sur la copie du journal
+        // brut (« gestes <prise> VerdierCAM.jsonl », `rangement`) posée à côté d'eux.
+        chemins.sort_by_key(|p| (!est_traduit(p), p.clone()));
         for chemin in chemins {
             let Some(j) = Journal::lire(&chemin) else { continue };
             let commun = v1.min(j.fin()) - v0.max(j.debut);
@@ -165,9 +167,89 @@ pub fn trouver_journal(video: &Path, duree: f64, dossiers: &[PathBuf]) -> Option
     meilleur.map(|m| m.0)
 }
 
+/// Un journal traduit pour sa prise (deux écrans, ou l'écran entier) : `ecrans::chemin_journal_traduit` et voisin.
+fn est_traduit(p: &Path) -> bool {
+    p.file_name().map(|n| n.to_string_lossy()).is_some_and(|n| n.ends_with(" deux écrans.jsonl") || n.ends_with(" écran entier.jsonl"))
+}
+
+/// LE JOURNAL DES GESTES COPIÉ DANS LE PROJET (10/12/2026, `docs/chantiers/une-video-un-dossier.md`) : le journal brut
+/// `journal`, pris dans `gestes` (`~/.local/share/monteur/gestes`), copié dans le projet rangé de la prise, sous
+/// `Monteur/gestes/gestes <prise> VerdierCAM.jsonl`. Le dossier tient alors tout seul : déplacé ou sauvegardé, la vidéo
+/// se remonte sans rien chercher ailleurs. L'original reste. Rend la copie si elle vient d'être faite.
+pub fn copier_dans_le_projet(video: &Path, journal: &Path, gestes: &Path) -> Option<PathBuf> {
+    use crate::rangement;
+    if journal.parent() != Some(gestes) || !rangement::est_range(&rangement::dossier_de(video)) {
+        return None;
+    }
+    let nom = format!("gestes {}{}", crate::videos::nom_source(video), rangement::SUFFIXE_COPIE_GESTES);
+    let cible = rangement::chemin_dans_le_projet(video, &nom);
+    if cible.exists() {
+        return None;
+    }
+    let partiel = crate::videos::chemin_partiel(&cible);
+    let fait = std::fs::create_dir_all(cible.parent()?)
+        .and_then(|()| std::fs::copy(journal, &partiel))
+        .and_then(|_| std::fs::rename(&partiel, &cible));
+    if fait.is_err() {
+        let _ = std::fs::remove_file(&partiel);
+        return None;
+    }
+    Some(cible)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jetable(nom: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("monteur-journal-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Un journal de 10 s qui commence avec la prise.
+    fn journal(chemin: &Path, debut: f64) {
+        let texte = format!("{{\"type\":\"entete\",\"debut_ms\":{}}}\n{{\"t\":0,\"type\":\"clic\"}}\n{{\"t\":10000,\"type\":\"clic\"}}\n", debut * 1000.0);
+        std::fs::write(chemin, texte).unwrap();
+    }
+
+    /// Copié une fois dans le projet rangé, l'original laissé ; jamais hors d'un projet rangé, ni un journal qui ne
+    /// vient pas du dossier des gestes.
+    #[test]
+    fn le_journal_copie_dans_le_projet() {
+        let d = jetable("copie");
+        let (gestes, projet, copies) = (d.join("gestes"), d.join("Projet"), d.join("Copies"));
+        for x in [&gestes, &copies] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        std::fs::create_dir_all(projet.join("Monteur")).unwrap();
+        let brut = gestes.join("gestes 2026-12-09 14-40-05 pid42.jsonl");
+        journal(&brut, 0.0);
+        let video = projet.join("2026-12-09 14-40-12.mp4");
+        let copie = copier_dans_le_projet(&video, &brut, &gestes).unwrap();
+        assert_eq!(copie, projet.join("Monteur/gestes/gestes 2026-12-09 14-40-12 VerdierCAM.jsonl"));
+        assert_eq!(std::fs::read(&copie).unwrap(), std::fs::read(&brut).unwrap());
+        assert!(brut.exists(), "l'original reste");
+        assert_eq!(copier_dans_le_projet(&video, &brut, &gestes), None, "pas deux fois");
+        assert_eq!(copier_dans_le_projet(&copies.join("x.mp4"), &brut, &gestes), None, "hors d'un projet rangé");
+        assert_eq!(copier_dans_le_projet(&projet.join("y.mp4"), &copie, &gestes), None, "pas un journal des gestes");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// À côté de la prise, la copie du journal brut et le journal traduit recouvrent autant la prise : le traduit gagne.
+    #[test]
+    fn le_traduit_gagne_sur_la_copie() {
+        let d = jetable("traduit");
+        let video = d.join("2026-12-09 14-40-12.mp4");
+        let debut = debut_de_la_video(&video, 10.0);
+        journal(&d.join("gestes 2026-12-09 14-40-12 VerdierCAM.jsonl"), debut);
+        let traduit = d.join("gestes 2026-12-09 14-40-12 écran entier.jsonl");
+        journal(&traduit, debut);
+        let trouve = trouver_journal(&video, 10.0, std::slice::from_ref(&d)).unwrap();
+        assert_eq!(trouve.chemin, traduit);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn date_d_un_nom_d_obs() {
