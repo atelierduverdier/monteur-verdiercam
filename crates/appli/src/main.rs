@@ -669,6 +669,17 @@ fn chrono_court(s: f64) -> String {
     format!("{}:{:02}", s as u64 / 60, s as u64 % 60)
 }
 
+/// Ce que la reprise des fiches a fait, au premier lancement après le rangement du 10/12/2026.
+fn message_reprise(b: &noyau::dossiers_verdiercam::Bilan) -> String {
+    let reunies = if b.reunies > 0 { format!(" ({} réunie(s) à celle déjà là)", b.reunies) } else { String::new() };
+    format!(
+        "Vidéos rangées sous ~/VerdierCAM/Vidéos : {} fiche(s) les ont suivies{reunies}, {} autre(s) chemin(s) mis à jour. L'ancien fichier est gardé : {}.",
+        b.fiches,
+        b.chemins,
+        b.copie.display()
+    )
+}
+
 fn chemin_fiches() -> PathBuf {
     noyau::systeme::donnees().join("fiches.json")
 }
@@ -679,6 +690,13 @@ impl Monteur {
         if std::env::var_os("MONTEUR2_SCENARIO").is_none() {
             noyau::systeme::retirer_demande_journal();
         }
+        // LES DOSSIERS DE VERDIERCAM (10/12/2026) : les fiches écrites sous les anciennes places suivent leurs vidéos
+        // sous `~/VerdierCAM/Vidéos`, une copie d'avant gardée (`noyau::dossiers_verdiercam`). Pas pendant un déroulé.
+        let reprise = if std::env::var_os("MONTEUR2_SCENARIO").is_none() {
+            noyau::dossiers_verdiercam::reprendre_les_fiches(&chemin_fiches(), &noyau::dossiers_verdiercam::deplacements())
+        } else {
+            Ok(None)
+        };
         // Un fichier de fiches illisible est mis de côté, jamais écrasé (comme le Monteur 1).
         let fiches = Fiches::lire(&chemin_fiches()).unwrap_or_else(|e| {
             let cote = chemin_fiches().with_extension(format!("json.abime-{}", std::process::id()));
@@ -695,6 +713,11 @@ impl Monteur {
             format!("{} prise(s) dans {}", dossier.prises.len(), dossier.chemin.display())
         } else {
             format!("nanokontrol2.json : {}.", midi.avis.join(" ; "))
+        };
+        let message = match reprise {
+            Ok(Some(b)) => format!("{} {message}", message_reprise(&b)),
+            Ok(None) => message,
+            Err(e) => format!("Fiches non reprises vers ~/VerdierCAM/Vidéos ({e}) : elles restent comme avant. {message}"),
         };
         let miniatures = miniatures::Miniatures::lancer(dossier.prises.iter().map(|p| p.0.clone()).collect());
         Self {
@@ -2002,7 +2025,7 @@ impl Monteur {
             return;
         }
         let (dossier, t) = (p.dossier().to_path_buf(), p.lecteur.position());
-        let depart = noyau::systeme::videos();
+        let depart = noyau::systeme::videos_verdiercam();
         let (envoi, recu) = mpsc::channel();
         std::thread::spawn(move || {
             let choix = choisir_un_fichier(&depart, "Insérer une vidéo", FILTRE_VIDEOS);

@@ -10,6 +10,7 @@ pub mod analyse;
 pub mod arrondi;
 pub mod avant_rendre;
 pub mod description;
+pub mod dossiers_verdiercam;
 pub mod ecrans;
 pub mod ecriture;
 pub mod encodeur;

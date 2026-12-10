@@ -143,8 +143,8 @@ prises choisies à la corbeille, fait la même chose. Une seule confirmation dit
 leurs fichiers et leur poids. Si la prise ouverte en fait partie, elle est d'abord enregistrée, puis fermée.
 Un clic simple revient à une seule prise.
 
-Les prises arrivent dans **Vidéos › Copies d'écran**. **Une vidéo, un dossier** : au premier « Préparer le
-montage », une prise neuve part d'elle-même dans un dossier à elle, dans **Vidéos › Projets**, avec tout ce qui
+Les prises arrivent dans **Copies d'écran** (voir « Où sont les fichiers »). **Une vidéo, un dossier** : au premier
+« Préparer le montage », une prise neuve part d'elle-même dans un dossier à elle, dans **Montages**, avec tout ce qui
 l'accompagne. Le dossier porte la date de la prise (« 2026-12-09 14-40 »). Une fois le titre écrit (celui de la
 description, sinon celui de la vignette), le Monteur propose une fois de le renommer : « 2026-12-09 Gnome recto
 verso ». Il le propose à la prochaine ouverture de la prise, ou au prochain Ctrl+S. **Fichier › Remettre dans Copies
@@ -286,7 +286,12 @@ JPG, dans `YouTube/` du dossier de la vidéo) dans « Miniature ».
 
 ## Où sont les fichiers
 
-- Les prises : Vidéos › Copies d'écran ; les projets : Vidéos › Projets.
+- Sous Linux, tout est sous `~/VerdierCAM/Vidéos` : les prises dans `Enregistrements/Copies d'écran`, les projets
+  dans `Montages`, les vidéos rangées pour YouTube dans `YouTube`. Sous Windows : Vidéos › Copies d'écran, Vidéos ›
+  Projets et Vidéos › YouTube.
+- Depuis le rangement du 10/12/2026, au premier lancement, les fiches des vidéos (titres, vignettes, envois)
+  suivent leurs vidéos sous `~/VerdierCAM/Vidéos`. Le message du bas le dit, et l'ancien fichier est gardé à côté
+  (`~/.local/share/monteur/fiches.json.avant-dossiers-verdiercam`).
 - À côté de chaque vidéo : son montage (`… montage.json`), sa webcam (`… webcam.mkv`), sa vignette, ses rendus, sa
   description.
 - Les réglages du Monteur : `AppData\Roaming\monteur` sous Windows, `~/.local/share/monteur` sous Linux.

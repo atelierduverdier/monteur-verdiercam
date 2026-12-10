@@ -17,7 +17,8 @@ use crate::videos;
 pub const IMPORTS: &str = "Vidéos importées";
 
 pub fn racine() -> PathBuf {
-    crate::systeme::videos().join("Projets")
+    // Sous Linux, `~/VerdierCAM/Vidéos/Montages` depuis le 10/12/2026 (`dossiers_verdiercam`).
+    if cfg!(windows) { crate::systeme::videos().join("Projets") } else { crate::systeme::videos_verdiercam().join("Montages") }
 }
 
 /// Un nom de dossier sûr d'après ce qu'on a tapé ; `None` s'il n'en reste rien.

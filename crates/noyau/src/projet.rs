@@ -106,6 +106,8 @@ impl Projet {
     pub fn retrouver_video(&self, chemin_projet: &Path, dossiers: &[PathBuf]) -> Option<PathBuf> {
         let nom = self.video.file_name()?;
         let mut candidats = vec![self.video.clone(), chemin_projet.parent().unwrap_or(Path::new(".")).join(nom)];
+        // Une vidéo d'une ancienne place, rangée depuis sous `~/VerdierCAM` (10/12/2026, `dossiers_verdiercam`).
+        candidats.extend(crate::dossiers_verdiercam::nouveau_chemin(&self.video, &crate::dossiers_verdiercam::deplacements()));
         candidats.extend(dossiers.iter().map(|d| d.join(nom)));
         let mut existants: Vec<PathBuf> = Vec::new();
         for c in candidats {

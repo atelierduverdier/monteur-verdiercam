@@ -16,12 +16,18 @@ use crate::{
     SUFFIXES_LIES,
 };
 
+/// Sous Linux, `~/VerdierCAM/Vidéos/Enregistrements/Copies d'écran` depuis le 10/12/2026 (`dossiers_verdiercam`).
 pub fn dossier_defaut() -> PathBuf {
-    crate::systeme::videos().join("Copies d'écran")
+    if cfg!(windows) {
+        crate::systeme::videos().join("Copies d'écran")
+    } else {
+        crate::systeme::videos_verdiercam().join("Enregistrements").join("Copies d'écran")
+    }
 }
 
+/// `~/VerdierCAM/Vidéos/YouTube` sous Linux, comme le dossier.
 pub fn rangement_defaut() -> PathBuf {
-    crate::systeme::videos().join("YouTube")
+    crate::systeme::videos_verdiercam().join("YouTube")
 }
 
 /// `Path.stem` de Python : le nom sans sa dernière extension.

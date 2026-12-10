@@ -1,7 +1,8 @@
 //! Ce qui change d'un système à l'autre : les dossiers, les programmes qu'on lance et la façon de
-//! les lancer. Sous Linux, les chemins restent ceux du Monteur 1 (`~/.local/share/monteur`,
-//! `~/Vidéos`, `XDG_DATA_HOME` compris) ; sous Windows, ceux que Windows donne (AppData, le dossier
-//! Vidéos de l'utilisateur).
+//! les lancer. Sous Linux, les données restent celles du Monteur 1 (`~/.local/share/monteur`,
+//! `XDG_DATA_HOME` compris) et les vidéos sont sous `~/VerdierCAM/Vidéos` depuis le 10/12/2026
+//! (`videos_verdiercam`) ; sous Windows, ceux que Windows donne (AppData, le dossier Vidéos de
+//! l'utilisateur).
 //!
 //! Tout programme se lance par [`commande`] : sous Windows, sans elle, chaque ffmpeg ouvrirait sa
 //! fenêtre noire de console.
@@ -18,6 +19,12 @@ pub fn maison() -> PathBuf {
 /// dit), le dossier Vidéos sous Windows.
 pub fn videos() -> PathBuf {
     dirs::video_dir().unwrap_or_else(|| maison().join("Vidéos"))
+}
+
+/// LES DOSSIERS DE VERDIERCAM (10/12/2026, `dossiers_verdiercam`) : sous Linux, les vidéos du Monteur sont rangées
+/// sous `~/VerdierCAM/Vidéos` ; sous Windows, rien ne change : le dossier Vidéos.
+pub fn videos_verdiercam() -> PathBuf {
+    if cfg!(windows) { videos() } else { maison().join("VerdierCAM").join("Vidéos") }
 }
 
 /// Les données des programmes : `XDG_DATA_HOME` ou `~/.local/share` sous Linux, AppData sous Windows.
