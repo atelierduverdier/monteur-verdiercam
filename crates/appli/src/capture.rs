@@ -76,6 +76,8 @@ pub struct Capture {
     autres: Vec<Autre>,
     /// Les relevés de KWin pendant la prise (idée 16).
     suivi: Option<SuiviPlace>,
+    /// La boîte de KDE qui ne vient pas : déjà dite pour cette prise.
+    boite_kde_dite: bool,
 }
 
 /// Un écran filmé en plus du premier : sans son, collé à l'arrêt.
@@ -224,7 +226,7 @@ impl Capture {
                 }
             });
         }
-        Ok(Self { enfant, partiel, dossier: dossier.to_path_buf(), micro: media::sons::Micro::lancer(SEUIL_MUET), decompte: None, decale: 0.0, avec_decompte, debut: None, lancee: Instant::now(), duree: None, stoppee: false, arret: None, relances: 0, fini: false, derniere_ligne, travail: None, premier: None, autres: Vec::new(), suivi: None })
+        Ok(Self { enfant, partiel, dossier: dossier.to_path_buf(), micro: media::sons::Micro::lancer(SEUIL_MUET), decompte: None, decale: 0.0, avec_decompte, debut: None, lancee: Instant::now(), duree: None, stoppee: false, arret: None, relances: 0, fini: false, derniere_ligne, travail: None, premier: None, autres: Vec::new(), suivi: None, boite_kde_dite: false })
     }
 
     /// Le même signal à tous les enregistreurs.
@@ -252,6 +254,19 @@ impl Capture {
     pub fn attente_du_choix(&self) -> Option<f64> {
         let attend = self.debut.is_none() && self.decompte.is_none() && !self.stoppee && !self.fini && self.arret.is_none();
         attend.then(|| self.lancee.elapsed().as_secs_f64())
+    }
+
+    /// LA BOÎTE DE KDE QUI NE VIENT PAS (27/11/2026 ; 10/12/2026 pour la fenêtre seule) : vrai une seule fois par prise,
+    /// quand un enregistrement par le portail attend le choix de la fenêtre depuis `seuil` secondes. La veille portait
+    /// sur le texte du message (« Choisis la fenêtre à filmer. ») ; Filmer VerdierCAM en fenêtre seule passe par le
+    /// portail avec son propre message, et elle ne s'y déclenchait plus. Un écran filmé par son nom n'a pas de boîte.
+    pub fn boite_kde_en_retard(&mut self, seuil: f64) -> bool {
+        if self.premier.is_some() || self.boite_kde_dite {
+            return false;
+        }
+        let en_retard = self.attente_du_choix().is_some_and(|s| s >= seuil);
+        self.boite_kde_dite = en_retard;
+        en_retard
     }
 
     /// Les secondes filmées ; `None` tant que la fenêtre n'est pas choisie.
@@ -785,6 +800,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
     /// `MONTEUR2_PLACE`) et deux écrans branchés, un seul enregistreur, par le portail, avec le jeton de VerdierCAM :
     /// ce qui est posé par-dessus sa fenêtre n'est pas filmé. Aucun relevé de place : l'image est la fenêtre.
     #[test]
+    #[cfg(target_os = "linux")]
     fn la_fenetre_seule_passe_par_le_portail() {
         let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
         let dossier = std::env::temp_dir().join(format!("monteur-fenetre-seule-{}", std::process::id()));
@@ -819,6 +835,46 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         assert!(!place && releves.is_empty(), "aucun relevé de place : {releves:?}");
         assert!(ecrans.is_empty(), "pas d'écrans à coller : {ecrans:?}");
         assert!(restes.is_empty(), "rien de partiel ne traîne : {restes:?}");
+    }
+
+    /// LA BOÎTE DE KDE QUI NE VIENT PAS, EN FENÊTRE SEULE (10/12/2026) : un faux enregistreur qui attend le choix de la
+    /// fenêtre sans jamais avoir de première image. Par le portail (Filmer VerdierCAM en fenêtre seule), la veille se
+    /// déclenche une fois passé le seuil, et une seule fois ; l'écran filmé par son nom, qui n'a pas de boîte, jamais.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn la_boite_de_kde_qui_ne_vient_pas_se_dit_en_fenetre_seule() {
+        let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
+        let dossier = std::env::temp_dir().join(format!("monteur-boite-kde-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let faux = dossier.join("sans-boite.sh");
+        std::fs::write(
+            &faux,
+            "#!/bin/sh\nif [ \"$1\" = \"--list-capture-options\" ]; then printf 'DP-1|1920x1080\\n'; exit 0; fi\nfin=0\ntrap 'fin=1' INT\nwhile [ $fin = 0 ]; do sleep 0.05; done\nexit 1\n",
+        )
+        .unwrap();
+        Command::new("chmod").arg("+x").arg(&faux).status().unwrap();
+        // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN passent un à la fois (ENREGISTREUR).
+        unsafe { std::env::set_var("MONTEUR2_ECRAN", &faux) };
+        let jeton = dossier.join("portail-verdiercam");
+        let (mut portail, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, false).unwrap();
+        let mut ecran = Capture::lancer_ecrans(&dossier, &["DP-1".into()], false).unwrap();
+        let tout_de_suite = (portail.boite_kde_en_retard(0.4), ecran.boite_kde_en_retard(0.4));
+        std::thread::sleep(Duration::from_millis(600));
+        let apres = (portail.boite_kde_en_retard(0.4), ecran.boite_kde_en_retard(0.4));
+        let encore = portail.boite_kde_en_retard(0.4);
+        for c in [&mut portail, &mut ecran] {
+            c.arreter();
+            let limite = Instant::now() + Duration::from_secs(15);
+            while c.suivre().is_none() && Instant::now() < limite {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dossier);
+        assert_eq!(filme, Filme::Fenetre);
+        assert_eq!(tout_de_suite, (false, false), "avant le seuil, rien");
+        assert_eq!(apres, (true, false), "le seuil passé : dit par le portail, jamais pour un écran filmé par son nom");
+        assert!(!encore, "une seule fois par prise");
     }
 
     /// Le choix est gardé d'une prise à l'autre ; la première fois, l'écran entier (rien ne change pour Christophe tant

@@ -1731,11 +1731,11 @@ impl Monteur {
         }
         // LA BOÎTE DE CHOIX QUI NE VIENT PAS (27/11/2026). Sous Linux, c'est KDE qui la dessine, pas le Monteur : après
         // une mise à jour de Qt sans redémarrage, elle ne s'ouvrait plus, et Christophe restait devant « Choisis la
-        // fenêtre à filmer » sans fenêtre. Au bout d'un moment, le message dit d'où ça vient et quoi faire.
+        // fenêtre à filmer » sans fenêtre. Au bout d'un moment, le message dit d'où ça vient et quoi faire. La veille
+        // regarde la capture, pas le texte du message (10/12/2026) : Filmer VerdierCAM en fenêtre seule passe par le
+        // portail avec un message à lui.
         #[cfg(not(windows))]
-        if self.message == MESSAGE_CHOISIR_FENETRE
-            && self.capture.as_ref().and_then(capture::Capture::attente_du_choix).is_some_and(|s| s >= ATTENTE_BOITE_KDE)
-        {
+        if self.capture.as_mut().is_some_and(|c| c.boite_kde_en_retard(ATTENTE_BOITE_KDE)) {
             self.message = MESSAGE_BOITE_KDE.into();
         }
         if self.capture.is_some() {
