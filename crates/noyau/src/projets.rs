@@ -118,6 +118,67 @@ pub fn a_ranger_d_office(video: &Path, copies: &Path) -> bool {
     videos::cle(dossier) == videos::cle(copies) && prise_neuve(video)
 }
 
+/// La marque, sous `Monteur/`, d'un nom gardé : « Renommer le dossier ? » n'est plus demandé.
+pub const NOM_GARDE: &str = "nom gardé";
+
+/// Un nom donné d'office, sans titre : « 2026-12-09 14-40 », ou « 2026-12-09 14-40 (2) ».
+fn est_nom_sans_titre(nom: &str) -> bool {
+    let base = match nom.rsplit_once(" (") {
+        Some((b, n)) if n.strip_suffix(')').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) => b,
+        _ => nom,
+    };
+    let c: Vec<char> = base.chars().collect();
+    let motif = "0000-00-00 00-00";
+    c.len() == motif.len() && c.iter().zip(motif.chars()).all(|(x, m)| if m == '0' { x.is_ascii_digit() } else { *x == m })
+}
+
+/// LE NOM DU DOSSIER, UNE FOIS LE TITRE ÉCRIT : le dossier d'un projet rangé encore nommé d'office sans titre
+/// (« 2026-12-09 14-40 ») se voit proposer « 2026-12-09 <titre> », une fois. `None` : rien à proposer (pas de
+/// titre, un nom choisi, un nom déjà gardé, un projet d'avant).
+pub fn nom_propose(dossier: &Path, titre: &str) -> Option<String> {
+    let nom = dossier.file_name()?.to_string_lossy().into_owned();
+    if !est_nom_sans_titre(&nom) || !crate::rangement::est_range(dossier) || dossier.join(crate::rangement::MONTEUR).join(NOM_GARDE).exists() {
+        return None;
+    }
+    let titre = titre.replace(['\\', ':', '*', '?', '"', '<', '>', '|'], " ");
+    let titre = nom_de_projet(&titre)?;
+    let propose = format!("{} {titre}", &nom[..10]);
+    Some(nom_libre(dossier.parent()?, &propose))
+}
+
+/// « Garder ce nom » : le dossier ne se le verra plus proposer.
+pub fn garder_le_nom(dossier: &Path) -> Result<(), Erreur> {
+    let marque = dossier.join(crate::rangement::MONTEUR).join(NOM_GARDE);
+    std::fs::write(&marque, "").map_err(|e| Erreur(format!("{} : {e}", marque.display())))
+}
+
+/// Renomme le dossier du projet en `nom`, à côté ; les fiches de ses vidéos suivent. Rend le nouveau dossier. Un nom
+/// déjà pris : rien ne bouge.
+pub fn renommer(fiches: &mut Fiches, chemin_fiches: &Path, dossier: &Path, nom: &str) -> Result<PathBuf, Erreur> {
+    let nom = nom_de_projet(nom).ok_or_else(|| Erreur("Ce nom de projet est vide.".into()))?;
+    let ancien = PathBuf::from(videos::cle(dossier));
+    let nouveau = ancien.parent().ok_or_else(|| Erreur("Ce dossier n'a pas de parent.".into()))?.join(&nom);
+    if nouveau.exists() {
+        return Err(Erreur(format!("« {nom} » existe déjà dans {}", nouveau.parent().map(|p| p.display().to_string()).unwrap_or_default())));
+    }
+    std::fs::rename(&ancien, &nouveau).map_err(|e| Erreur(format!("{} : {e}", ancien.display())))?;
+    let suivre = |c: &str| -> Option<String> {
+        let reste = Path::new(c).strip_prefix(&ancien).ok()?;
+        Some(nouveau.join(reste).to_string_lossy().into_owned())
+    };
+    let cles: Vec<String> = fiches.fiches.keys().filter(|c| suivre(c).is_some()).cloned().collect();
+    for c in cles {
+        if let (Some(mut f), Some(n)) = (fiches.fiches.remove(&c), suivre(&c)) {
+            if let Some(p) = suivre(&f.projet) {
+                f.projet = p;
+            }
+            fiches.fiches.insert(n, f);
+        }
+    }
+    fiches.ecrire(chemin_fiches, &videos::dossier_defaut(), &videos::rangement_defaut()).map_err(|e| Erreur(format!("fiches : {e}")))?;
+    Ok(nouveau)
+}
+
 /// La prise part dans un projet à elle, rangé, nommé d'après elle (`nom_d_office`) ; rend le
 /// nouveau chemin de la vidéo. Rien n'est écrasé : le nom est pris libre.
 pub fn ranger_d_office(fiches: &mut Fiches, chemin_fiches: &Path, video: &Path, racine: &Path, titre: &str) -> Result<PathBuf, Erreur> {
@@ -259,6 +320,48 @@ mod tests {
         let mut f2 = Fiches::default();
         ranger_dans_un_projet(&mut f2, &d.join("fiches.json"), &vieille, &projets, "Avant").unwrap();
         assert!(!avant.join("Monteur").exists() && avant.join("vieille vignette YouTube.png").exists(), "un projet d'avant reste à plat");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Le titre écrit, le dossier nommé d'office se voit proposer son nom, une fois ; renommé, les fiches suivent.
+    #[test]
+    fn le_nom_propose_puis_renomme() {
+        let d = jetable("renommer");
+        let projet = d.join("2026-12-09 14-40");
+        std::fs::create_dir_all(projet.join("Monteur")).unwrap();
+        assert_eq!(nom_propose(&projet, ""), None, "pas de titre");
+        assert_eq!(nom_propose(&projet, "Gnome : recto verso").as_deref(), Some("2026-12-09 Gnome recto verso"));
+        let second = d.join("2026-12-09 14-40 (2)");
+        std::fs::create_dir_all(second.join("Monteur")).unwrap();
+        assert!(nom_propose(&second, "X").is_some(), "le second du même instant aussi");
+        let choisi = d.join("Graver une image");
+        std::fs::create_dir_all(choisi.join("Monteur")).unwrap();
+        assert_eq!(nom_propose(&choisi, "Autre"), None, "un nom choisi");
+        let avant = d.join("2026-11-01 10-00");
+        std::fs::create_dir_all(&avant).unwrap();
+        assert_eq!(nom_propose(&avant, "Autre"), None, "un projet d'avant");
+        // Renommé : la vidéo et sa fiche suivent.
+        let video = projet.join("2026-12-09 14-40-12.mp4");
+        std::fs::write(&video, "prise").unwrap();
+        let mut fiches = Fiches::default();
+        let f = crate::fiches::Fiche { titre: "GNOME".into(), projet: projet.join("Gnome.monteur").to_string_lossy().into_owned(), ..Default::default() };
+        fiches.fiches.insert(videos::cle(&video), f);
+        fiches.fiches.insert("/ailleurs/v.mp4".into(), crate::fiches::Fiche::default());
+        let nouveau = renommer(&mut fiches, &d.join("fiches.json"), &projet, "2026-12-09 Gnome recto verso").unwrap();
+        assert!(!projet.exists() && nouveau.join("2026-12-09 14-40-12.mp4").exists());
+        let cle = videos::cle(&nouveau.join("2026-12-09 14-40-12.mp4"));
+        assert_eq!(fiches.fiches[&cle].titre, "GNOME", "la fiche suit");
+        assert_eq!(fiches.fiches[&cle].projet, nouveau.join("Gnome.monteur").to_string_lossy());
+        assert!(fiches.fiches.contains_key("/ailleurs/v.mp4"), "les autres fiches ne bougent pas");
+        // Un nom pris : rien ne bouge.
+        std::fs::create_dir_all(d.join("Pris")).unwrap();
+        assert!(renommer(&mut fiches, &d.join("fiches.json"), &nouveau, "Pris").is_err());
+        assert!(nouveau.exists());
+        // Gardé : plus proposé.
+        let autre = d.join("2026-12-10 09-00");
+        std::fs::create_dir_all(autre.join("Monteur")).unwrap();
+        garder_le_nom(&autre).unwrap();
+        assert_eq!(nom_propose(&autre, "Titre"), None, "un nom gardé");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

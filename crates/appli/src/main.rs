@@ -302,6 +302,11 @@ struct Monteur {
     a_preparer: Option<PathBuf>,
     /// La prise que le rangement d'office n'a pas pu déplacer : elle se prépare où elle est, sans réessayer.
     sans_ranger: Option<PathBuf>,
+    /// « Renommer le dossier ? » : le dossier du projet et le nom proposé, la boîte à ouvrir.
+    nom_a_proposer: Option<(PathBuf, String)>,
+    ouvrir_boite_nom: bool,
+    /// Les dossiers à qui le nom a déjà été proposé depuis l'ouverture du Monteur.
+    noms_proposes: Vec<PathBuf>,
     /// La demande de journal posée à un VerdierCAM déjà ouvert, pendant la prise (idée 1).
     demande_journal: Option<DemandeJournal>,
     /// Le panneau Texte : ce qu'on y cherche, et la phrase que la lecture y a amenée.
@@ -650,6 +655,9 @@ impl Monteur {
             ouvrir_corbeille: false,
             a_preparer: None,
             sans_ranger: None,
+            nom_a_proposer: None,
+            ouvrir_boite_nom: false,
+            noms_proposes: Vec::new(),
             demande_journal: None,
             cherche: String::new(),
             phrase_suivie: None,
@@ -718,6 +726,7 @@ impl Monteur {
     /// `demander`, « Enregistrer le projet sous… »), la boîte s'ouvre, le titre de la vidéo proposé ; ensuite le projet
     /// s'écrit au même endroit sans rien demander. Le `<vidéo>.monteur` d'à côté de la prise s'écrit toujours aussi.
     fn enregistrer_projet(&mut self, demander: bool) {
+        self.proposer_le_nom();
         let Some(p) = &self.prise else { return };
         let cle = noyau::videos::cle(&p.video);
         let fiche = self.fiches.fiches.get(&cle).cloned().unwrap_or_default();
@@ -839,6 +848,45 @@ impl Monteur {
             .filter(|t| !t.trim().is_empty())
             .or_else(|| self.fiches.fiches.get(&noyau::videos::cle(video)).map(|f| f.titre.clone()))
             .unwrap_or_default()
+    }
+
+    /// LE NOM DU DOSSIER, UNE FOIS LE TITRE ÉCRIT : un projet rangé encore nommé d'office (« 2026-12-09 14-40 ») se voit
+    /// proposer « 2026-12-09 <titre> », le titre de la description, sinon celui de la vignette. Une fois par dossier
+    /// depuis l'ouverture du Monteur ; « Garder » ne le redemande plus jamais.
+    fn proposer_le_nom(&mut self) {
+        let Some(p) = &self.prise else { return };
+        let dossier = p.dossier().to_path_buf();
+        if self.occupe() || !dossier.starts_with(&self.racine) || self.noms_proposes.contains(&dossier) {
+            return;
+        }
+        let titre = self.titre_de(&p.video);
+        if let Some(nom) = noyau::projets::nom_propose(&dossier, &titre) {
+            self.noms_proposes.push(dossier.clone());
+            self.nom_a_proposer = Some((dossier, nom));
+            self.ouvrir_boite_nom = true;
+        }
+    }
+
+    /// « Renommer » : le dossier prend le nom proposé, la prise s'y rouvre.
+    fn renommer_le_projet(&mut self) {
+        let Some((dossier, nom)) = self.nom_a_proposer.take() else { return };
+        if self.occupe() {
+            self.message = "Un rendu ou un envoi est en cours : le dossier garde son nom pour l'instant.".into();
+            return;
+        }
+        let video = self.lacher_la_prise();
+        match noyau::projets::renommer(&mut self.fiches, &chemin_fiches(), &dossier, &nom) {
+            Ok(nouveau) => {
+                self.message = format!("Dossier renommé : Projets › {nom}.");
+                self.noms_proposes.push(nouveau.clone());
+                self.changer_de_dossier(nouveau.clone());
+                self.a_ouvrir = video.and_then(|v| v.file_name().map(|n| nouveau.join(n)));
+            }
+            Err(e) => {
+                self.message = format!("Dossier non renommé : {}", e.0);
+                self.a_ouvrir = video;
+            }
+        }
     }
 
     /// Avant de déplacer la prise ouverte : son montage et sa description en attente écrits, la prise fermée, les fiches
@@ -2418,6 +2466,29 @@ impl Monteur {
             }
             boite.end();
         }
+        if std::mem::take(&mut self.ouvrir_boite_nom) {
+            ui.open_popup("Renommer le dossier");
+        }
+        if let Some(boite) = ui.begin_modal_popup("Renommer le dossier") {
+            let (ancien, nom) = self.nom_a_proposer.as_ref().map_or((String::new(), String::new()), |(d, n)| (d.file_name().unwrap_or_default().to_string_lossy().into_owned(), n.clone()));
+            ui.text_wrapped(format!("Le titre est écrit : renommer le dossier « {ancien} » en « {nom} » ?"));
+            ui.text_colored(charte::c(charte::UNIT), "Tout ce qu'il tient le suit. Demandé une seule fois.");
+            ui.spacing();
+            if ui.button_with_size("Renommer##nom", [180.0, 30.0]) {
+                ui.close_current_popup();
+                self.renommer_le_projet();
+            }
+            ui.same_line();
+            if ui.button_with_size("Garder ce nom##nom", [180.0, 30.0]) {
+                ui.close_current_popup();
+                if let Some((dossier, _)) = self.nom_a_proposer.take()
+                    && let Err(e) = noyau::projets::garder_le_nom(&dossier)
+                {
+                    self.message = e.0;
+                }
+            }
+            boite.end();
+        }
     }
 
     fn panneau_visionneuse(&mut self, ui: &Ui, image: Option<TextureId>) {
@@ -2983,6 +3054,8 @@ impl Application for Monteur {
             let a_preparer = matches!((self.a_preparer.take(), &self.prise), (Some(f), Some(p)) if p.video == f);
             if a_preparer {
                 self.lancer_la_preparation();
+            } else {
+                self.proposer_le_nom();
             }
         }
         if let Some(r) = &self.import
