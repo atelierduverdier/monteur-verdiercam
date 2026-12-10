@@ -138,6 +138,21 @@ trois VerdierCAM étaient ouverts. Rien ne l'a dit.
   figée avec gestes, dite ; mire qui bouge, non ; figée sans geste, non). Les gestes comptés sont ceux de tous les
   journaux du dossier : si l'on travaille dans le VerdierCAM filmé, son image bouge, et la veille se tait.
 
+**Deuxième relecture de l'orchestrateur (10/12/2026, de 4ab0e78 à de2fe9f)** :
+
+- *Deux écrans en écran entier* : la veille ne relisait que la vidéo du premier écran. VerdierCAM sur DP-2, un
+  document immobile sur DP-1, les gestes qui arrivent : « La prise est figée » sur une bonne prise. Elle relit
+  maintenant chaque vidéo partielle ; un seul écran qui bouge, la prise est vivante, figée seulement si tous le
+  sont (`regarder_les_ecrans`). Contrôles `deux_ecrans_un_qui_bouge_rien_a_dire` (faux enregistreur d'écrans : DP-1
+  figé, DP-2 une mire ; puis les deux figés) et `un_regard_sur_plusieurs_ecrans`.
+- *Le choix de la fenêtre seulement en fenêtre seule* : l'écran entier qui retombe sur le portail (un écran, KWin
+  muet) effaçait le jeton et parlait de choisir un VerdierCAM. Contrôle : la suite de
+  `plusieurs_verdiercam_la_boite_se_rouvre_et_dit_laquelle`.
+- *Le fil du regard parti sans répondre* laissait la veille en attente pour toujours : un regard vide, on regardera
+  encore. Contrôle `le_regard_perdu_ne_bloque_pas_la_veille`.
+
+Les trois sabotés une fois : rouges.
+
 ## À vérifier devant l'écran
 
 Une vraie prise en « Fenêtre seule » avec une fenêtre posée par-dessus VerdierCAM : elle ne doit pas se voir. Ça
