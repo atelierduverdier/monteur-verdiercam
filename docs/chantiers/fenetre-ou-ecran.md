@@ -90,6 +90,17 @@ contrôles liste désormais des modes de webcam comme le vrai.
   principale. Ils sont ignorés (`d_une_autre_fenetre`) ; un journal traduit n'a plus de `dans`, rien n'en est retiré.
   Contrôle noyau `les_gestes_de_l_autre_fenetre_sont_ignores`, saboté rouge.
 
+**Premier essai de Christophe (10/12/2026, 16 h 06)** : « ça m'a enregistré en fait la fenêtre du Monteur. Alors
+que j'avais l'application ouverte VerdierCAM. » Ce que KDE garde pour le jeton `portail-verdiercam` (magasin des
+permissions, table `screencast`) nommait la fenêtre « Monteur VerdierCAM », application
+`fr.atelierduverdier.Monteur2` : la boîte de KDE liste la fenêtre du Monteur à côté de « VerdierCAM », et le titre
+des deux contient « VerdierCAM ». Une fois gardée, elle était reprise à chaque prise sans rien demander.
+Corrigé : avant de filmer la fenêtre seule, le Monteur lit ce que KDE garde pour le jeton ; s'il y trouve sa propre
+identité (en UTF-16, la sérialisation de Qt), il oublie le jeton, la boîte se rouvre, et le message dit de choisir
+« VerdierCAM », pas « Monteur VerdierCAM ». Contrôles `le_jeton_qui_vise_le_monteur_se_reconnait` (les octets de chez
+lui) et `le_jeton_qui_filme_le_monteur_est_oublie` (faux KDE `MONTEUR2_JETON_KDE`), sabotés rouges ; à la main,
+`essai_jeton_kde_sur_le_vrai_bureau` a reconnu son jeton (427 octets, vise le Monteur), en lecture seule.
+
 ## À vérifier devant l'écran
 
 Une vraie prise en « Fenêtre seule » avec une fenêtre posée par-dessus VerdierCAM : elle ne doit pas se voir. Ça

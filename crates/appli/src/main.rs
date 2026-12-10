@@ -447,13 +447,19 @@ fn message_filmer_verdiercam(filme: &capture::Filme, fenetre_seule: bool, premie
         capture::Filme::Ecran(ecran) => format!(
             "On filme l'écran de VerdierCAM ({ecran}) en entier : ce que tu montres à côté, le navigateur compris, sera dans la vidéo. Pense à « Ne pas déranger » : les notifications se verraient."
         ),
-        capture::Filme::Fenetre => {
+        capture::Filme::Fenetre { monteur_oublie } => {
             let debut = if fenetre_seule {
                 "On filme la fenêtre de VerdierCAM seule : ce que tu poses par-dessus (ton bloc-notes) ne sera pas dans la vidéo."
             } else {
                 "On filme VerdierCAM."
             };
-            if premiere_fois { format!("{debut} La toute première fois, choisis sa fenêtre : elle sera reprise ensuite.") } else { debut.to_string() }
+            // La boîte de KDE liste aussi « Monteur VerdierCAM », la fenêtre du Monteur : la nommer pour qu'on l'évite.
+            let choisir = "Dans la boîte de KDE, choisis la fenêtre « VerdierCAM », pas « Monteur VerdierCAM » : elle sera reprise ensuite.";
+            match (*monteur_oublie, premiere_fois) {
+                (true, _) => format!("La fenêtre gardée pour VerdierCAM était celle du Monteur : oubliée. {choisir}"),
+                (false, true) => format!("{debut} {choisir}"),
+                (false, false) => debut.to_string(),
+            }
         }
     }
 }

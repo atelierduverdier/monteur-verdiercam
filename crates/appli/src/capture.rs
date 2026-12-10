@@ -491,8 +491,61 @@ pub enum Filme {
     Ecrans(Vec<String>),
     /// L'écran entier de VerdierCAM, par son nom.
     Ecran(String),
-    /// Sa fenêtre seule, par le portail.
-    Fenetre,
+    /// Sa fenêtre seule, par le portail ; `monteur_oublie` : le jeton gardé reprenait la fenêtre du Monteur, il a été
+    /// oublié et la boîte de KDE se rouvre.
+    Fenetre { monteur_oublie: bool },
+}
+
+/// L'identité du Monteur pour le bureau (son `.desktop`, l'`app_id` de sa fenêtre).
+const IDENTITE_MONTEUR: &str = "fr.atelierduverdier.Monteur2";
+
+/// LE JETON QUI FILME LE MONTEUR (10/12/2026, Christophe, au premier essai de la fenêtre seule : « ça m'a enregistré en
+/// fait la fenêtre du Monteur. Alors que j'avais l'application ouverte VerdierCAM »). Le jeton `portail-verdiercam`
+/// reprend sans rien demander la fenêtre choisie la première fois, et KDE la retient par son application et son titre :
+/// chez lui, « Monteur VerdierCAM », la fenêtre du Monteur, que la boîte de KDE liste à côté de « VerdierCAM ». Ce que
+/// KDE garde pour un jeton (la table `screencast` du magasin des permissions) nomme l'application de chaque fenêtre, en
+/// UTF-16 gros-boutiste (sérialisation de Qt) : l'identité du Monteur y dit que c'est lui qui serait filmé.
+pub fn donnees_kde_visent_le_monteur(donnees: &[u8]) -> bool {
+    let motif: Vec<u8> = IDENTITE_MONTEUR.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    donnees.windows(motif.len()).any(|w| w == motif)
+}
+
+/// Ce que KDE garde pour ce jeton, brut ; `None` sans réponse. `MONTEUR2_JETON_KDE` (les contrôles) : un fichier dont
+/// les octets tiennent lieu de réponse.
+fn donnees_kde_du_jeton(jeton: &str) -> Option<Vec<u8>> {
+    if let Some(f) = std::env::var_os("MONTEUR2_JETON_KDE") {
+        return std::fs::read(f).ok();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        rt.block_on(async {
+            let bus = zbus::Connection::session().await.ok()?;
+            let reponse = bus
+                .call_method(
+                    Some("org.freedesktop.impl.portal.PermissionStore"),
+                    "/org/freedesktop/impl/portal/PermissionStore",
+                    Some("org.freedesktop.impl.portal.PermissionStore"),
+                    "Lookup",
+                    &("screencast", jeton),
+                )
+                .await
+                .ok()?;
+            Some(reponse.data().bytes().to_vec())
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Le jeton gardé reprend la fenêtre du Monteur : il est oublié (la boîte de KDE se rouvrira). Vrai s'il l'a été.
+pub fn oublier_un_jeton_du_monteur(jeton: &Path) -> bool {
+    let Ok(texte) = std::fs::read_to_string(jeton) else { return false };
+    let texte = texte.trim();
+    if texte.is_empty() || !donnees_kde_du_jeton(texte).is_some_and(|d| donnees_kde_visent_le_monteur(&d)) {
+        return false;
+    }
+    std::fs::remove_file(jeton).is_ok()
 }
 
 /// FILMER VERDIERCAM, SELON LE CADRAGE CHOISI. En écran entier : avec plusieurs écrans, chacun (la souris suivie par
@@ -525,7 +578,8 @@ pub fn filmer_verdiercam(dossier: &Path, cadrage: Cadrage, jeton: &Path, avec_de
             }
         }
     }
-    Capture::lancer(dossier, Some(jeton), avec_decompte).map(|c| (c, Filme::Fenetre))
+    let monteur_oublie = oublier_un_jeton_du_monteur(jeton);
+    Capture::lancer(dossier, Some(jeton), avec_decompte).map(|c| (c, Filme::Fenetre { monteur_oublie }))
 }
 
 /// Le suivi arrêté, son fichier complet ; `None` sans suivi.
@@ -828,7 +882,7 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
         let place = noyau::ecrans::chemin_place(&prise).exists();
         let (releves, ecrans, restes) = (noms_avec(&dossier, "place"), noms_avec(&dossier, "écrans"), noms_avec(&dossier, "partiel"));
         let _ = std::fs::remove_dir_all(&dossier);
-        assert_eq!(filme, Filme::Fenetre);
+        assert_eq!(filme, Filme::Fenetre { monteur_oublie: false });
         assert_eq!(arguments.lines().count(), 1, "un seul enregistreur, deux écrans ou pas : {arguments}");
         assert!(arguments.starts_with("-w portal "), "la fenêtre par le portail : {arguments}");
         assert!(arguments.contains(&format!("-restore-portal-session yes -portal-session-token-filepath {}", jeton.display())), "le jeton de VerdierCAM : {arguments}");
@@ -871,10 +925,82 @@ ffmpeg -v error -y -f lavfi -i color=c=red:s=192x108:r=30:d=3 -f lavfi -i sine=d
             }
         }
         let _ = std::fs::remove_dir_all(&dossier);
-        assert_eq!(filme, Filme::Fenetre);
+        assert_eq!(filme, Filme::Fenetre { monteur_oublie: false });
         assert_eq!(tout_de_suite, (false, false), "avant le seuil, rien");
         assert_eq!(apres, (true, false), "le seuil passé : dit par le portail, jamais pour un écran filmé par son nom");
         assert!(!encore, "une seule fois par prise");
+    }
+
+    /// Ce que KDE gardait pour le jeton de VerdierCAM chez Christophe le 10/12/2026 (la fin de la réponse du magasin des
+    /// permissions) : une fenêtre de l'application `fr.atelierduverdier.Monteur2`, « Monteur VerdierCAM », en UTF-16.
+    fn donnees_kde(application: &str, titre: &str) -> Vec<u8> {
+        let utf16 = |t: &str| -> Vec<u8> { t.encode_utf16().flat_map(u16::to_be_bytes).collect() };
+        let mut d = b"\x00\x00\x00\x19QList<WindowRestoreInfo>\x00\x00\x00\x00\x01".to_vec();
+        d.extend((application.len() as u32 * 2).to_be_bytes());
+        d.extend(utf16(application));
+        d.extend((titre.encode_utf16().count() as u32 * 2).to_be_bytes());
+        d.extend(utf16(titre));
+        // Le magasin nomme aussi, en UTF-8, l'application qui a demandé le jeton : le Monteur, toujours.
+        d.extend(b"fr.atelierduverdier.Monteur2");
+        d
+    }
+
+    /// LE JETON QUI FILME LE MONTEUR (10/12/2026, Christophe : « ça m'a enregistré en fait la fenêtre du Monteur ») :
+    /// reconnu dans ce que KDE garde, par l'application de la fenêtre en UTF-16, pas par celle, en UTF-8, qui a demandé
+    /// le jeton.
+    #[test]
+    fn le_jeton_qui_vise_le_monteur_se_reconnait() {
+        assert!(donnees_kde_visent_le_monteur(&donnees_kde("fr.atelierduverdier.Monteur2", "Monteur VerdierCAM")));
+        assert!(!donnees_kde_visent_le_monteur(&donnees_kde("VerdierCAM", "VerdierCAM — gnome.vcam")));
+        assert!(!donnees_kde_visent_le_monteur(b""));
+    }
+
+    /// En fenêtre seule, un jeton gardé qui reprend la fenêtre du Monteur est oublié avant de filmer (la boîte de KDE se
+    /// rouvre, le message le dit) ; celui de VerdierCAM est gardé. Faux KDE : `MONTEUR2_JETON_KDE`.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn le_jeton_qui_filme_le_monteur_est_oublie() {
+        let _un_seul = ENREGISTREUR.lock().unwrap_or_else(|e| e.into_inner());
+        let dossier = std::env::temp_dir().join(format!("monteur-jeton-monteur-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let faux = faux_enregistreur(&dossier, &["DP-1"]);
+        let (kde_monteur, kde_verdiercam) = (dossier.join("kde-monteur"), dossier.join("kde-verdiercam"));
+        std::fs::write(&kde_monteur, donnees_kde("fr.atelierduverdier.Monteur2", "Monteur VerdierCAM")).unwrap();
+        std::fs::write(&kde_verdiercam, donnees_kde("VerdierCAM", "VerdierCAM")).unwrap();
+        let jeton = dossier.join("portail-verdiercam");
+        // SAFETY : les contrôles de ce module qui posent MONTEUR2_ECRAN et MONTEUR2_JETON_KDE passent un à la fois
+        // (ENREGISTREUR).
+        unsafe {
+            std::env::set_var("MONTEUR2_ECRAN", &faux);
+            std::env::set_var("MONTEUR2_JETON_KDE", &kde_verdiercam);
+        }
+        std::fs::write(&jeton, "HaaXgUhvHnC_HrySPQoMHA").unwrap();
+        let garde = (oublier_un_jeton_du_monteur(&jeton), jeton.exists());
+        unsafe { std::env::set_var("MONTEUR2_JETON_KDE", &kde_monteur) };
+        let (mut c, filme) = filmer_verdiercam(&dossier, Cadrage::FenetreSeule, &jeton, false).unwrap();
+        let oublie = !jeton.exists();
+        let fin = filmer_puis_arreter(&mut c, 0.2);
+        unsafe { std::env::remove_var("MONTEUR2_JETON_KDE") };
+        let arguments = std::fs::read_to_string(dossier.join("arguments")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dossier);
+        assert_eq!(garde, (false, true), "le jeton de VerdierCAM est gardé");
+        assert_eq!(filme, Filme::Fenetre { monteur_oublie: true });
+        assert!(oublie, "le jeton du Monteur est oublié avant de filmer");
+        assert!(arguments.contains("-restore-portal-session yes"), "la boîte de KDE redemandera, puis gardera le bon : {arguments}");
+        assert!(matches!(fin, Some(Fin::Prise(..))), "la prise se fait quand même");
+    }
+
+    /// À LA MAIN, sur le vrai bureau, en lecture seule : ce que KDE garde pour le jeton de VerdierCAM du Monteur de ce
+    /// poste vise-t-il le Monteur ? `cargo test -p appli -- --ignored essai_jeton_kde_sur_le_vrai_bureau --nocapture`
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "linux")]
+    fn essai_jeton_kde_sur_le_vrai_bureau() {
+        let chemin = noyau::systeme::donnees().join("portail-verdiercam");
+        let jeton = std::fs::read_to_string(&chemin).expect("pas de jeton de VerdierCAM sur ce poste");
+        let donnees = donnees_kde_du_jeton(jeton.trim()).expect("KDE ne répond pas");
+        println!("{} octets ; vise le Monteur : {}", donnees.len(), donnees_kde_visent_le_monteur(&donnees));
     }
 
     /// Le choix est gardé d'une prise à l'autre ; la première fois, l'écran entier (rien ne change pour Christophe tant

@@ -47,8 +47,10 @@ Le bouton **Filmer** du ruban filme VerdierCAM. La ligne à côté dit ce qu'il 
 ta souris ».
 
 Juste à côté du bouton (sous Linux), choisis ce qui est filmé : **Fenêtre seule** ou **Écran entier**. En fenêtre
-seule, on ne voit que VerdierCAM : un bloc-notes posé par-dessus pour lire ton texte n'est pas dans la vidéo (la toute
-première fois, KDE te demande quelle fenêtre filmer, puis la reprend). En écran entier, tout ce qui passe sur l'écran
+seule, on ne voit que VerdierCAM : un bloc-notes posé par-dessus pour lire ton texte n'est pas dans la vidéo. La toute
+première fois, KDE te demande quelle fenêtre filmer, puis la reprend : choisis « VerdierCAM », pas « Monteur
+VerdierCAM », qui est la fenêtre du Monteur. Si c'est elle qui a été gardée, le Monteur s'en aperçoit au clic suivant,
+l'oublie et te fait choisir de nouveau. En écran entier, tout ce qui passe sur l'écran
 se voit, le navigateur compris. Dans les deux cas, tes gestes sont notés et les zooms se préparent. Le choix est
 gardé pour les prises suivantes ; au départ, c'est l'écran entier.
 
