@@ -1,7 +1,8 @@
 # Une vidéo, un dossier
 
 Page de chantier. **Validée le 10/12/2026** : les trois choix ont été décidés pour Christophe par l'orchestrateur, voir
-« Les décisions ». Rien n'est codé : le code attend sa place. Aucun fichier de vidéo n'a été déplacé.
+« Les décisions ». **Codé le 10/12/2026** sur `claude/une-video-un-dossier`, voir « Les étapes ». Aucun fichier de
+vidéo de Christophe n'a été déplacé : les essais se sont faits sur des prises fabriquées, dans un dossier jetable.
 
 Christophe, 09/12/2026 : « Pour le monteur, niveau amélioration, il faudrait quelque chose qui organise très bien les
 répertoires où je fais mes vidéos, avec les sous-titres, les vignettes et tout le reste, bien classé au même endroit
@@ -206,3 +207,21 @@ Une étape = un commit, chacune avec son contrôle saboté une fois.
 5. YouTube 1440p à son nom.
 6. « Ranger cette vidéo dans son dossier » sur une prise ancienne, une à la fois, avec sa confirmation.
 7. Le mode d'emploi (« Les prises arrivent… ») et la page `quinze-idees.md` à jour.
+
+| Étape | Commit | Contrôles cargo (rouges avant, verts après, sabotés) | Éprouvé dans l'appli |
+|---|---|---|---|
+| 1 | 11201f4 | 5 dans rangement, 2 dans videos ; 3 sabotages | — (rien ne crée encore de projet rangé) |
+| 2 | 7dde831 | 2 dans projets, 1 mis à jour ; 3 sabotages | rangée d'office, remise, dossier vide retiré ; 1 sabotage |
+| 3 | 1572d59 | 1 dans projets ; 3 sabotages | nom proposé, dossier renommé, fiche suivie |
+| 4 | f6b2b52 | 2 dans journal ; 2 sabotages | journal copié, revenu à la remise |
+| 5 | aac52e2 | 1 dans prereglages ; 2 sabotages | YouTube et 1440p côte à côte dans YouTube/ |
+| 6 | 315555c | 1 dans projets ; 2 sabotages | confirmation, puis exactement ce qu'elle dit ; boîtes en capture |
+| 7 | ce commit | — | — |
+
+Les essais dans l'appli se jouent dans un KWin virtuel (`outils/voir-fenetre.sh`), avec le binaire de mise au point,
+sur des prises fabriquées par ffmpeg dans `~/.cache/monteur-quinze/essai-dossier/`, réglages compris (XDG_DATA_HOME et
+MONTEUR2_PROJETS jetables). Les étapes de scénario ajoutées : `preparer_bouton`, `remettre`, `ou`, `proposer_nom`,
+`renommer`, `ranger_proposer`, `ranger_oui`.
+
+Pas éprouvé : une vraie prise filmée de bout en bout (VerdierCAM, webcam, deux écrans), Windows, et l'oreille de
+Christophe sur la marche à suivre.

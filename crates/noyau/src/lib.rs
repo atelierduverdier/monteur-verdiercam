@@ -2,7 +2,9 @@
 //!
 //! Les fichiers lus et écrits sont ceux du Monteur 1 (PySide6), au même format : les deux
 //! Monteurs travaillent sur les mêmes prises tant que le premier reste en service. Un champ que ce
-//! Monteur ne connaît pas est gardé tel quel et réécrit, jamais perdu.
+//! Monteur ne connaît pas est gardé tel quel et réécrit, jamais perdu. Seule exception : un projet
+//! rangé (`rangement`, 10/12/2026) range ses fichiers dans des sous-dossiers, où le Monteur 1 ne les
+//! cherche pas.
 
 pub mod analyse;
 pub mod arrondi;

@@ -56,7 +56,7 @@ Sous Linux, c'est **l'écran entier** où est VerdierCAM qui est filmé, sans ri
 le navigateur (pour montrer une retouche de photo, par exemple), on le voit dans la vidéo. Pendant la prise, KDE dit au
 Monteur, toutes les demi-secondes, où sont la fenêtre de VerdierCAM et ta souris. Les zooms tombent donc juste même
 si la fenêtre n'est pas agrandie ou si tu la déplaces. Sur le navigateur, il n'y a pas de geste noté, donc pas de
-zoom : on voit l'écran entier. Ces relevés sont gardés à côté de la prise (`place <prise>.jsonl`). Les notifications
+zoom : on voit l'écran entier. Ces relevés sont gardés avec la prise (`place <prise>.jsonl`, sous `Monteur/` dans son dossier). Les notifications
 se voient aussi : mets « Ne pas déranger » pendant la prise. Le dialogue de KDE ne revient que si KDE ne répond pas,
 et seulement la toute première fois : c'est alors la fenêtre seule qui est filmée, comme avant. Sous Windows, c'est
 toujours la fenêtre.
@@ -127,9 +127,30 @@ prises choisies à la corbeille, fait la même chose. Une seule confirmation dit
 leurs fichiers et leur poids. Si la prise ouverte en fait partie, elle est d'abord enregistrée, puis fermée.
 Un clic simple revient à une seule prise.
 
-Les prises arrivent dans **Vidéos › Copies d'écran**. Un **projet** (Fichier › Nouveau projet) est un dossier dans
-**Vidéos › Projets** : la prise y part avec tout ce qui l'accompagne (montage, vignette, rendus, vidéos insérées).
-Le sélecteur en haut de la liste passe d'un dossier à l'autre ; « Ouvrir le dossier » le montre.
+Les prises arrivent dans **Vidéos › Copies d'écran**. **Une vidéo, un dossier** : au premier « Préparer le
+montage », une prise neuve part d'elle-même dans un dossier à elle, dans **Vidéos › Projets**, avec tout ce qui
+l'accompagne. Le dossier porte la date de la prise (« 2026-12-09 14-40 »). Une fois le titre écrit (celui de la
+description, sinon celui de la vignette), le Monteur propose une fois de le renommer : « 2026-12-09 Gnome recto
+verso ». Il le propose à la prochaine ouverture de la prise, ou au prochain Ctrl+S. **Fichier › Remettre dans Copies
+d'écran** défait le rangement : chaque fichier revient à côté de la prise, et le dossier vide s'en va.
+
+Dans le dossier, la prise, sa webcam et son `.monteur` sont en tête. Le reste a sa place :
+
+- `YouTube/` : ce qui part sur YouTube (le rendu, la vidéo avec vignette, la vignette en PNG et en JPG, la
+  description avec ses chapitres, les sous-titres `.srt`) ;
+- `Réels/` : les réels, le court vertical, l'extrait GIF ;
+- `Brouillons/` : les rendus Brouillon ;
+- `Monteur/` : ce que le Monteur garde pour lui (le montage, les journaux de VerdierCAM, les relevés de KWin) ;
+- `Vidéos importées/` et `écrans/`, comme avant.
+
+Le journal des gestes de VerdierCAM est copié dans `Monteur/gestes/` à la préparation : le dossier tient tout seul,
+on peut le déplacer ou le sauvegarder. Les vidéos déjà faites ne bougent jamais d'elles-mêmes. Pour en ranger une,
+ouvre-la, puis **Fichier › Ranger cette vidéo dans son dossier…** : une confirmation dit chaque fichier et sa place,
+et rien ne bouge sans ton oui. Rien n'est jamais écrasé ni effacé. Un projet d'avant reste à plat, et s'ouvre comme
+avant. Le Monteur 1 ne retrouve pas les fichiers d'un projet rangé.
+
+Fichier › Nouveau projet crée aussi un dossier rangé, sous le nom que tu tapes. Le sélecteur en haut de la liste passe
+d'un dossier à l'autre ; « Ouvrir le dossier » le montre.
 
 ## Préparer le montage
 
@@ -208,12 +229,14 @@ qu'elle retrouve son timbre, à l'oreille, avec « Écouter après ».
 L'onglet **Vignette**, à côté de la visionneuse : clique dans la ligne de temps pour choisir l'image, glisse-la et
 resserre-la à la molette, écris le titre, le sous-titre et trois lignes. Ce qui mord sur l'image s'affiche en rouge.
 Dans **Chaîne**, mets le nom et le logo (PNG) de ta chaîne à la place de ceux de VerdierCAM : ils valent pour toutes
-tes vignettes. « Écrire la vignette » la pose à côté de la vidéo (PNG et JPG) ; elle passera 3 s en tête au rendu.
+tes vignettes. « Écrire la vignette » la pose avec la vidéo (PNG et JPG, dans `YouTube/` de son dossier) ; elle passera 3 s en tête au rendu.
 
 ## Rendre
 
 Le bouton **Rendre** : choisis un préréglage (YouTube, YouTube 1440p, Court vertical, Brouillon, Extrait GIF) et
-mets-le dans la file ; tu peux continuer à monter pendant ce temps.
+mets-le dans la file ; tu peux continuer à monter pendant ce temps. Chaque préréglage écrit son propre fichier :
+YouTube 1440p donne `… montage YouTube 1440p.mp4`, à côté du rendu YouTube, sans l'écraser. La vidéo avec vignette,
+elle, vient du dernier rendu YouTube fait (normal ou 1440p) : c'est celle qu'on envoie.
 
 Le rendu passe par la **carte graphique** quand elle sait encoder la vidéo : sous Linux, c'est VAAPI sur une carte AMD
 ou Intel, NVENC sur une carte NVIDIA ; sous Windows, NVENC, AMF ou Quick Sync. L'encodage va alors environ deux fois
@@ -232,7 +255,7 @@ L'onglet **Réels**, dans la même fenêtre, propose 3 à 5 passages de 20 à 60
 tirés des sous-titres : il faut donc avoir préparé le montage. Chaque passage commence et finit avec une phrase, et
 montre sa phrase d'accroche. Les meilleurs viennent d'abord : un chiffre ou une mesure dite, des gestes, un zoom, la
 pièce qui apparaît. **Voir** met la tête de lecture au début du passage. Décoche ceux que tu ne veux pas, puis
-**Rendre les réels** : chacun s'écrit à côté de la prise (`<prise> réel 1.mp4`…). Il est en 1080 × 1920, recadré du
+**Rendre les réels** : chacun s'écrit dans `Réels/` (`<prise> réel 1.mp4`…). Il est en 1080 × 1920, recadré du
 côté de l'action, avec de gros sous-titres en bas, sans vignette ni carton. Les coupes et les zooms du montage y
 restent.
 
@@ -243,7 +266,7 @@ L'onglet **YouTube** : titre, description, mots-clés. « Proposer d'après la v
 
 Puis : « Copier le titre », « Copier la description », « Copier les mots-clés », « Ouvrir YouTube Studio », et
 glisse-y la vidéo avec vignette (« Montrer la vidéo » ouvre son dossier). Dans Studio, mets la vignette (le fichier
-JPG à côté de la vidéo) dans « Miniature ».
+JPG, dans `YouTube/` du dossier de la vidéo) dans « Miniature ».
 
 ## Où sont les fichiers
 

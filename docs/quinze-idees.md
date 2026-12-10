@@ -229,4 +229,5 @@ L'idée :
 À lui demander le jour venu : ranger seulement les vidéos à venir, ou aussi remettre en ordre celles qui existent ? Ce
 sont des fichiers à lui : on ne les déplace qu'avec son accord, vidéo par vidéo.
 
-Pas de page, rien de validé, rien de codé.
+**Fait le 10/12/2026**, sur la branche `claude/une-video-un-dossier` : page `docs/chantiers/une-video-un-dossier.md`
+(validée, les choix décidés pour Christophe par l'orchestrateur), sept étapes commitées. Pas encore fusionné.
