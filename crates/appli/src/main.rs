@@ -1381,7 +1381,17 @@ impl Monteur {
         let a_jour = self.reels.as_ref().is_some_and(|r| r.video == p.video && r.version == p.version);
         if !a_jour {
             let avant = self.reels.take().filter(|r| r.video == p.video).map(|r| r.extraits).unwrap_or_default();
-            let extraits = noyau::reels::proposer(&p.montage, &p.mouvement)
+            // UN RECADRAGE QUI SUIT L'ACTION, PAS SEULEMENT LES ZOOMS (11/12/2026, Christophe : « ça garde une bande
+            // fixe au milieu »). Sans zoom ni clic sur un passage, la souris notée pendant la prise : le journal n'a
+            // pas à être là (une vieille prise déplacée), `proposer` retombe alors sur les clics puis le milieu.
+            let dossiers = noyau::rangement::dossiers_du_journal(&p.video, &chemin_fiches().with_file_name("gestes"));
+            let souris = noyau::journal::trouver_journal(&p.video, p.montage.duree, &dossiers)
+                .map(|j| {
+                    let decalage = j.decalage(&p.video, p.montage.duree) + p.montage.reglages.decalage_journal;
+                    noyau::analyse::lire_gestes(&j, decalage, p.montage.largeur as f64, p.montage.hauteur as f64).souris
+                })
+                .unwrap_or_default();
+            let extraits = noyau::reels::proposer_avec_souris(&p.montage, &p.mouvement, &souris)
                 .into_iter()
                 .map(|e| {
                     let coche = avant.iter().find(|(a, _)| a.debut == e.debut && a.fin == e.fin).is_none_or(|(_, c)| *c);
