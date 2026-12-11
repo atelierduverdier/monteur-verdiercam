@@ -354,6 +354,13 @@ pub struct Reglages {
     pub incruster_sous_titres: bool,
     /// Secondes ajoutées aux temps du journal (calage fin).
     pub decalage_journal: f64,
+    /// LA MISE EN LUMIÈRE ASSOMBRIT TROP (11/12/2026, Christophe : « je commence à dessiner sur un
+    /// fond foncé et c'est pas terrible »). Éteinte par défaut pour un montage neuf
+    /// (`Reglages::default`, plus bas) ; un montage d'avant cette règle, sans ce champ dans son
+    /// fichier, la garde allumée comme avant (`default = "vrai"` l'emporte ici sur le défaut du
+    /// conteneur) : son rendu ne change pas sous les pieds de Christophe tant qu'il ne la décoche
+    /// pas lui-même.
+    #[serde(default = "vrai")]
     pub mettre_en_lumiere: bool,
     pub calage_auto: bool,
     /// Durée du fondu à chaque coupe, en secondes ; 0 : coupes franches.
@@ -398,7 +405,11 @@ impl Default for Reglages {
             taille_sous_titres: 0.042,
             incruster_sous_titres: true,
             decalage_journal: 0.0,
-            mettre_en_lumiere: true,
+            // LA MISE EN LUMIÈRE ASSOMBRIT TROP (11/12/2026, Christophe : « je commence à dessiner
+            // sur un fond foncé et c'est pas terrible »). Éteinte par défaut pour un montage neuf ;
+            // ce champ est toujours écrit (pas de `skip_serializing_if`), donc un montage déjà
+            // enregistré garde la valeur qu'il avait, true ou false.
+            mettre_en_lumiere: false,
             calage_auto: true,
             fondu: FONDU_DEFAUT,
             carton_fin: true,
@@ -961,5 +972,27 @@ mod tests_zooms_actifs {
         assert!(cles_zoom(&[z.clone()]).is_empty(), "proposé, pas allumé : aucune clé");
         z.actif = true;
         assert!(!cles_zoom(&[z]).is_empty(), "allumé : des clés");
+    }
+}
+
+#[cfg(test)]
+mod tests_mettre_en_lumiere {
+    use super::*;
+
+    /// LA MISE EN LUMIÈRE ASSOMBRIT TROP (11/12/2026). Un montage neuf l'a éteinte ; un montage
+    /// d'avant cette règle, sans ce champ dans son fichier, la garde allumée (son rendu ne doit pas
+    /// changer tout seul). Sabotage : retirer `default = "vrai"` du champ (`mettre_en_lumiere`, plus
+    /// haut) fait échouer la deuxième assertion (le vieux montage se lirait éteint).
+    #[test]
+    fn eteinte_pour_un_montage_neuf_allumee_pour_un_vieux() {
+        assert!(!Reglages::default().mettre_en_lumiere, "éteinte par défaut, montage neuf");
+        // Un vrai vieux montage (mesuré sur un fichier de Christophe) : un objet « reglages », mais
+        // sans `mettre_en_lumiere`, qui n'existait pas encore.
+        let ancien = serde_json::json!({
+            "format": 1, "video": "x.mp4", "duree": 10, "largeur": 100, "hauteur": 100,
+            "reglages": {"montrer_clics": true, "montrer_etiquettes": true, "montrer_sous_titres": true},
+        });
+        let m = Montage::depuis_valeur(ancien).unwrap();
+        assert!(m.reglages.mettre_en_lumiere, "sans le champ, allumée comme avant cette règle");
     }
 }

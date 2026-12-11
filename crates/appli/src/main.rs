@@ -3005,6 +3005,9 @@ impl Monteur {
                 change |= ui.checkbox("Montrer les clics", &mut r.montrer_clics);
                 change |= ui.checkbox("Montrer les étiquettes", &mut r.montrer_etiquettes);
                 change |= ui.checkbox("Mettre le réglage en lumière", &mut r.mettre_en_lumiere);
+                if ui.is_item_hovered() {
+                    ui.tooltip_text("Cochée : le reste de l'image s'assombrit autour du réglage cliqué. Éteinte par défaut (11/12/2026) : l'étiquette orange et le rond du clic suffisent, sans foncer l'écran.");
+                }
                 change |= ui.checkbox("Montrer les sous-titres", &mut r.montrer_sous_titres);
                 change |= ui.checkbox("Incruster les sous-titres dans l'image", &mut r.incruster_sous_titres);
                 change |= ui.checkbox("Carton « Fait avec VerdierCAM » à la fin", &mut r.carton_fin);

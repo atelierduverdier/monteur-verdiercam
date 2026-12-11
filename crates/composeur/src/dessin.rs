@@ -613,3 +613,58 @@ mod tests_zooms {
         assert!(l < 1000.0, "allumé, il resserre enfin : {l}");
     }
 }
+
+#[cfg(test)]
+mod tests_lumiere {
+    use super::*;
+    use noyau::montage::Etiquette;
+
+    fn avec_etiquette_reglage() -> Montage {
+        let mut m = Montage { duree: 10.0, largeur: 200, hauteur: 100, ..Montage::default() };
+        m.etiquettes.push(Etiquette {
+            debut: 0.0,
+            fin: 5.0,
+            texte: "Essai".into(),
+            x: 0.5,
+            y: 0.5,
+            genre: "reglage".into(),
+            origine: "main".into(),
+            rect: Some(vec![0.4, 0.4, 0.2, 0.2]),
+            autres: Default::default(),
+        });
+        m
+    }
+
+    /// LA MISE EN LUMIÈRE ASSOMBRIT TROP (11/12/2026, Christophe : « je commence à dessiner sur un
+    /// fond foncé et c'est pas terrible »). Éteinte par défaut : un coin loin du réglage mis en
+    /// évidence reste tel quel. Sabotage : remettre `mettre_en_lumiere: true` dans
+    /// `Reglages::default` (`montage.rs`) fait échouer la première assertion (le coin serait
+    /// assombri).
+    #[test]
+    fn eteinte_par_defaut_le_fond_ne_s_assombrit_plus() {
+        let m = avec_etiquette_reglage();
+        assert!(!m.reglages.mettre_en_lumiere, "éteinte par défaut sur un montage neuf");
+        let polices = Polices::charger();
+        let mut pixmap = Pixmap::new(200, 100).unwrap();
+        pixmap.fill(Color::WHITE);
+        let cible = R::new(0.0, 0.0, 200.0, 100.0);
+        Compositeur::new(&m, &polices).peindre_calque(&mut pixmap.as_mut(), 2.0, cible, (0.0, 0.0, 200.0, 100.0), 200.0, 100.0);
+        let coin = pixmap.pixel(5, 5).unwrap().demultiply();
+        assert_eq!((coin.red(), coin.green(), coin.blue()), (255, 255, 255), "le fond, loin du réglage, reste blanc");
+    }
+
+    /// Rallumée (l'utilisateur recoche la case) : le fond s'assombrit bien autour du réglage, comme
+    /// avant cette règle — la case reste disponible, seul le réglage par défaut change.
+    #[test]
+    fn rallumee_le_fond_s_assombrit_toujours() {
+        let mut m = avec_etiquette_reglage();
+        m.reglages.mettre_en_lumiere = true;
+        let polices = Polices::charger();
+        let mut pixmap = Pixmap::new(200, 100).unwrap();
+        pixmap.fill(Color::WHITE);
+        let cible = R::new(0.0, 0.0, 200.0, 100.0);
+        Compositeur::new(&m, &polices).peindre_calque(&mut pixmap.as_mut(), 2.0, cible, (0.0, 0.0, 200.0, 100.0), 200.0, 100.0);
+        let coin = pixmap.pixel(5, 5).unwrap().demultiply();
+        assert!(coin.red() < 255, "rallumée, le fond s'assombrit : {}", coin.red());
+    }
+}
