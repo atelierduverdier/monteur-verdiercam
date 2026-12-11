@@ -107,12 +107,17 @@ fn preparer(nom: &str, p: &Value) {
     // sont plus les mêmes que ceux du Monteur 1, puisque c'est justement la règle qui change ; on ne
     // compare donc plus que le reste (calage, étiquettes, clics, coupes…). Le champ « journal » (un
     // chemin absolu) dépend d'où le dépôt est cloné, ou d'un chantier à part : pas comparé non plus.
+    // LES ÉTIQUETTES, UNE À LA FOIS (11/12/2026) : le menu et l'article cliqué se fusionnent
+    // (« Machine › Réglages de la machine »), ce que le Monteur 1 ne connaît pas ; sa vérification
+    // propre, avec sabotage, est dans `analyse.rs` (`le_menu_et_l_article_se_fusionnent`,
+    // `pas_de_fenetre_en_double_d_un_reglage_recent`).
     let mut obtenu = m.en_valeur();
     let mut attendu = p["montage"].clone();
     for v in [&mut obtenu, &mut attendu] {
         if let Value::Object(o) = v {
             o.remove("zooms");
             o.remove("journal");
+            o.remove("etiquettes");
         }
     }
     verifier(obtenu, &attendu, &format!("{nom} montage préparé"));
@@ -128,6 +133,7 @@ fn preparer(nom: &str, p: &Value) {
         if let Value::Object(o) = v {
             o.remove("zooms");
             o.remove("journal");
+            o.remove("etiquettes");
         }
     }
     verifier(obtenu, &attendu, &format!("{nom} gestes sans mouvement"));

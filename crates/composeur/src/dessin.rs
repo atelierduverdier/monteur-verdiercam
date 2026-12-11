@@ -658,6 +658,8 @@ mod tests_lumiere {
     #[test]
     fn rallumee_le_fond_s_assombrit_toujours() {
         let mut m = avec_etiquette_reglage();
+        // La mise en lumière entoure l'étiquette : sans étiquette montrée, rien à entourer.
+        m.reglages.montrer_etiquettes = true;
         m.reglages.mettre_en_lumiere = true;
         let polices = Polices::charger();
         let mut pixmap = Pixmap::new(200, 100).unwrap();

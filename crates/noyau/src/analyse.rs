@@ -53,6 +53,10 @@ pub const CHANGEMENT_ECRAN: f64 = 12.0;
 pub const EXPLIQUE_S: f64 = 0.6;
 /// Une étiquette que l'écran coupe court arrive plus tôt, pour rester lisible ce temps-là.
 pub const ETIQUETTE_LUE: f64 = 1.0;
+/// LES ÉTIQUETTES, UNE À LA FOIS (11/12/2026, Christophe : « on clique sur Nouveautés, j'ai 2 fois
+/// Nouveauté qui apparaît »). Une étiquette « fenetre » ne vaut plus rien si une étiquette
+/// « reglage » du même nom vient de s'afficher, dans la seconde qui précède.
+pub const REPOS_FENETRE_DOUBLON: f64 = 1.0;
 /// Un clic tenu plus longtemps, ou lâché plus loin (en pixels), est un glisser.
 pub const GLISSER_S: f64 = 0.45;
 pub const GLISSER_PX: f64 = 25.0;
@@ -294,6 +298,11 @@ pub fn dans_barre_de_menus(rect: &Rect) -> bool {
     rect[1] < BARRE_MENUS_Y_MAX
 }
 
+/// Sans le « … » de fin : « Congé… » et « Congé » se valent.
+fn sans_points(s: &str) -> &str {
+    s.trim().trim_end_matches('…').trim_end_matches("...").trim()
+}
+
 /// La part d'écran à montrer pour un geste : le réglage et son voisinage, ou la boîte de
 /// dialogue entière quand elle est assez petite pour gagner à être agrandie.
 fn region(g: &Geste) -> (f64, f64, f64) {
@@ -489,6 +498,41 @@ pub fn assagir_zooms(zooms: Vec<Zoom>) -> Vec<Zoom> {
     res
 }
 
+/// LE MENU ET L'ARTICLE FUSIONNÉS (11/12/2026, Christophe : « Aide › Nouveautés »). Un clic fait
+/// pendant qu'un menu de la barre des menus est déjà ouvert (`x.menu`, sur la fenêtre de ce menu)
+/// prend le nom de ce menu devant le sien, au lieu d'une étiquette toute seule.
+fn libelle_fusionne(x: &Geste, boites: &[(f64, String, Rect)]) -> String {
+    match x.menu.then(|| x.fenetre).flatten().filter(dans_barre_de_menus) {
+        Some(r) => match boites.iter().rev().find(|(tb, _, br)| *br == r && *tb <= x.t) {
+            Some((_, menu, _)) => format!("{menu} › {}", sans_points(&x.libelle)),
+            None => x.libelle.clone(),
+        },
+        None => x.libelle.clone(),
+    }
+}
+
+/// LES ÉTIQUETTES, UNE À LA FOIS (11/12/2026, Christophe : « on clique sur Nouveautés, j'ai 2 fois
+/// Nouveauté qui apparaît, donc ça fait beaucoup de choses »). Une étiquette « fenetre » (le titre
+/// d'une boîte qui s'ouvre) ne vaut plus rien si une étiquette « reglage » du même nom (son « … » de
+/// fin ignoré, dans un sens ou dans l'autre : « Congé… » vaut « Congé ») vient de s'afficher, dans la
+/// seconde qui précède : le menu ou le bouton l'a déjà dit.
+pub fn assagir_etiquettes(etiquettes: Vec<Etiquette>) -> Vec<Etiquette> {
+    let reglages: Vec<(f64, String)> =
+        etiquettes.iter().filter(|e| e.genre == "reglage").map(|e| (e.debut, sans_points(&e.texte).to_string())).collect();
+    etiquettes
+        .into_iter()
+        .filter(|e| {
+            if e.genre != "fenetre" {
+                return true;
+            }
+            let nom = sans_points(&e.texte);
+            !reglages.iter().any(|(d, n)| {
+                (n == nom || n.ends_with(nom) || nom.ends_with(n.as_str())) && *d < e.debut && e.debut - d <= REPOS_FENETRE_DOUBLON
+            })
+        })
+        .collect()
+}
+
 /// Les instants (s) où tout l'écran change d'un coup, au début de chaque saut du mouvement.
 pub fn changements_d_ecran(mouvement: &[f64]) -> Vec<f64> {
     (0..mouvement.len())
@@ -602,15 +646,16 @@ pub fn analyser_journal(journal: &Journal, montage: &mut Montage, video: &Path, 
         if g.boites.iter().any(|(tb, titre, _)| *titre == x.libelle && -4.0 <= tb - x.t && tb - x.t <= 0.6) {
             continue;
         }
+        let libelle = libelle_fusionne(x, &g.boites);
         if let Some(derniere) = etiquettes.last_mut()
-            && derniere.texte == x.libelle
+            && derniere.texte == libelle
             && x.t - derniere.debut < 4.0
         {
             derniere.fin = arrondi(x.t + DUREE_ETIQUETTE, 3);
             continue;
         }
         let ancre = x.rect.map_or((x.x, x.y), |r| (r[0] + r[2] / 2.0, r[1] + r[3]));
-        let mut e = journal_etiquette(x.t, x.t + DUREE_ETIQUETTE, x.libelle.clone(), "reglage");
+        let mut e = journal_etiquette(x.t, x.t + DUREE_ETIQUETTE, libelle, "reglage");
         e.x = arrondi(ancre.0, 4);
         e.y = arrondi(ancre.1, 4);
         e.rect = x.rect.as_ref().map(arrondir_rect);
@@ -647,7 +692,7 @@ pub fn analyser_journal(journal: &Journal, montage: &mut Montage, video: &Path, 
         etiquettes.push(e);
     }
     montage.etiquettes.retain(|e| e.origine != "journal");
-    montage.etiquettes.extend(etiquettes);
+    montage.etiquettes.extend(assagir_etiquettes(etiquettes));
     if let Some(m) = mouvement.filter(|m| !m.is_empty()) {
         couper_aux_changements(montage, &g, m);
     }
@@ -986,5 +1031,44 @@ mod tests {
         assert_eq!(res[0].libelle, "long");
         assert_eq!(res[1].libelle, "après");
         assert!(res[1].debut - res[0].fin >= REPOS_ZOOM_MIN - 1e-9);
+    }
+
+    // -----------------------------------------------------------------------
+    //  LES ÉTIQUETTES, UNE À LA FOIS (11/12/2026, Christophe : « ça fait beaucoup de choses »)
+    // -----------------------------------------------------------------------
+
+    fn etiquette(debut: f64, fin: f64, texte: &str, genre: &str) -> Etiquette {
+        Etiquette { debut, fin, texte: texte.into(), x: 0.5, y: 0.5, genre: genre.into(), origine: "journal".into(), rect: None, autres: Default::default() }
+    }
+
+    /// LE MENU ET L'ARTICLE FUSIONNÉS (point 3a : « Aide › Nouveautés »). Un clic fait dans un menu
+    /// de la barre des menus déjà ouvert prend le nom de ce menu devant le sien, son « … » de fin
+    /// retiré. Sabotage : dans `libelle_fusionne`, renvoyer toujours `x.libelle.clone()` fait
+    /// échouer la première assertion (plus de « Aide › » devant).
+    #[test]
+    fn le_menu_et_l_article_se_fusionnent() {
+        let aide: Rect = [0.336, 0.037, 0.2175, 0.365];
+        let boites = vec![(0.0, "Aide".to_string(), aide)];
+        let article =
+            Geste { t: 0.2, x: 0.5, y: 0.1, rect: None, libelle: "Nouveautés…".into(), fenetre: Some(aide), glisse: false, menu: true };
+        assert_eq!(libelle_fusionne(&article, &boites), "Aide › Nouveautés");
+        // Un clic qui n'est pas dans un menu de la barre garde son seul nom.
+        let hors_menu = Geste { menu: false, ..article.clone() };
+        assert_eq!(libelle_fusionne(&hors_menu, &boites), "Nouveautés…");
+    }
+
+    /// PAS DE « FENETRE » EN DOUBLE D'UN « REGLAGE » RÉCENT (point 3b : « Congé… » puis la boîte
+    /// « Congé », « Mode d'emploi » cliqué puis sa fenêtre). Sabotage : vider `REPOS_FENETRE_DOUBLON`
+    /// (0 au lieu de 1 s), ou retirer l'appel à `assagir_etiquettes` dans `analyser_journal`, fait
+    /// réapparaître les deux à la fois.
+    #[test]
+    fn pas_de_fenetre_en_double_d_un_reglage_recent() {
+        let es = vec![etiquette(405.0, 407.6, "Congé…", "reglage"), etiquette(405.4, 408.0, "Congé", "fenetre"), etiquette(438.0, 440.6, "Appliquer", "reglage")];
+        let res = assagir_etiquettes(es);
+        assert_eq!(res.len(), 2, "la fenêtre « Congé », déjà dite, a disparu : {res:?}");
+        assert!(res.iter().all(|e| e.genre != "fenetre"), "{res:?}");
+        // Plus d'une seconde d'écart : le nom n'a pas « juste » été dit, la fenêtre reste.
+        let loin = vec![etiquette(0.0, 2.6, "Mode d'emploi", "reglage"), etiquette(3.7, 6.3, "Mode d'emploi", "fenetre")];
+        assert_eq!(assagir_etiquettes(loin).len(), 2, "plus d'une seconde d'écart : les deux restent");
     }
 }

@@ -3004,9 +3004,14 @@ impl Monteur {
                 }
                 change |= ui.checkbox("Montrer les clics", &mut r.montrer_clics);
                 change |= ui.checkbox("Montrer les étiquettes", &mut r.montrer_etiquettes);
+                if ui.is_item_hovered() {
+                    ui.tooltip_text(
+                        "Éteintes par défaut (11/12/2026, Christophe : « ça fait beaucoup de choses ») : le rond orange du clic suffit. Rallumées, elles restent une à la fois : un menu et l'article cliqué se disent ensemble (« Aide › Nouveautés »), et le titre d'une boîte qui s'ouvre ne se répète pas juste après.",
+                    );
+                }
                 change |= ui.checkbox("Mettre le réglage en lumière", &mut r.mettre_en_lumiere);
                 if ui.is_item_hovered() {
-                    ui.tooltip_text("Cochée : le reste de l'image s'assombrit autour du réglage cliqué. Éteinte par défaut (11/12/2026) : l'étiquette orange et le rond du clic suffisent, sans foncer l'écran.");
+                    ui.tooltip_text("Cochée : le reste de l'image s'assombrit autour du réglage cliqué. Sans effet si « Montrer les étiquettes » est décochée (rien à entourer). Éteinte par défaut (11/12/2026) : l'étiquette orange et le rond du clic suffisent, sans foncer l'écran.");
                 }
                 change |= ui.checkbox("Montrer les sous-titres", &mut r.montrer_sous_titres);
                 change |= ui.checkbox("Incruster les sous-titres dans l'image", &mut r.incruster_sous_titres);

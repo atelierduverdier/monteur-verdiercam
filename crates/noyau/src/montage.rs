@@ -346,6 +346,14 @@ impl Webcam {
 #[serde(default)]
 pub struct Reglages {
     pub montrer_clics: bool,
+    /// LES ÉTIQUETTES ENCOMBRENT (11/12/2026, Christophe : « on clique sur Nouveautés, j'ai 2 fois
+    /// Nouveauté qui apparaît, donc ça fait beaucoup de choses […] on va garder les clics, mais le
+    /// fait de montrer en gros là où on clique, on va le retirer »). Éteintes par défaut pour un
+    /// montage neuf (`Reglages::default`, plus bas), les ronds des clics restant allumés
+    /// (`montrer_clics`, au-dessus, ne change pas) ; un montage d'avant cette règle, sans ce champ
+    /// dans son fichier, les garde allumées comme avant (`default = "vrai"` l'emporte ici sur le
+    /// défaut du conteneur).
+    #[serde(default = "vrai")]
     pub montrer_etiquettes: bool,
     pub montrer_sous_titres: bool,
     /// Hauteur du texte, en fraction de la hauteur de l'image.
@@ -400,7 +408,7 @@ impl Default for Reglages {
     fn default() -> Self {
         Self {
             montrer_clics: true,
-            montrer_etiquettes: true,
+            montrer_etiquettes: false,
             montrer_sous_titres: true,
             taille_sous_titres: 0.042,
             incruster_sous_titres: true,
@@ -994,5 +1002,33 @@ mod tests_mettre_en_lumiere {
         });
         let m = Montage::depuis_valeur(ancien).unwrap();
         assert!(m.reglages.mettre_en_lumiere, "sans le champ, allumée comme avant cette règle");
+    }
+}
+
+#[cfg(test)]
+mod tests_etiquettes_eteintes {
+    use super::*;
+
+    /// LES ÉTIQUETTES ENCOMBRENT (11/12/2026, point 1). Un montage neuf les a éteintes ; un montage
+    /// d'avant cette règle, sans ce champ dans son fichier, les garde allumées. Sabotage : retirer
+    /// `default = "vrai"` du champ (`montrer_etiquettes`, plus haut) fait échouer la deuxième
+    /// assertion (le vieux montage se lirait éteint).
+    #[test]
+    fn eteintes_pour_un_montage_neuf_allumees_pour_un_vieux() {
+        assert!(!Reglages::default().montrer_etiquettes, "éteintes par défaut, montage neuf");
+        let ancien = serde_json::json!({
+            "format": 1, "video": "x.mp4", "duree": 10, "largeur": 100, "hauteur": 100,
+            "reglages": {"montrer_clics": true, "montrer_sous_titres": true},
+        });
+        let m = Montage::depuis_valeur(ancien).unwrap();
+        assert!(m.reglages.montrer_etiquettes, "sans le champ, allumées comme avant cette règle");
+    }
+
+    /// LES RONDS DES CLICS RESTENT ALLUMÉS (11/12/2026, point 2 : « on va garder les clics »).
+    /// Sabotage : passer `montrer_clics` à `false` dans `Reglages::default` fait échouer cette
+    /// assertion.
+    #[test]
+    fn les_clics_restent_allumes_d_office() {
+        assert!(Reglages::default().montrer_clics, "les clics ne changent pas, seules les étiquettes s'éteignent");
     }
 }
