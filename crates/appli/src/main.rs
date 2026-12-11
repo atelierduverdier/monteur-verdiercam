@@ -288,6 +288,12 @@ struct Monteur {
     /// Fermer pendant un téléchargement : la boîte qui le demande, puis la sortie confirmée.
     ouvrir_quitter: bool,
     quitter: bool,
+    /// LA FILE S'ARRÊTE AVEC LE RENDU (11/12/2026, Christophe : « Arrêter le rendu » sur un réel ne doit
+    /// pas laisser repartir celui d'après tout seul) : « Reprendre la file » l'éteint.
+    file_en_pause: bool,
+    /// Fermer pendant un rendu (11/12/2026) : on n'attend jamais son fil depuis l'interface (ça gèlerait
+    /// la fenêtre) ; l'arrêt est demandé, la fermeture attend qu'il se voie fini, sans bloquer.
+    fermeture_apres_rendu: bool,
     /// Les boîtes de l'aide.
     ouvrir_ce_qu_il_faut: bool,
     ouvrir_a_propos: bool,
@@ -680,6 +686,13 @@ fn message_reprise(b: &noyau::dossiers_verdiercam::Bilan) -> String {
     )
 }
 
+/// FERMER PENDANT UN RENDU (11/12/2026, Christophe : « j'ai la fenêtre qui est devenue toute grise » en
+/// arrêtant un réel) : tant qu'un rendu tourne, la fermeture s'annule et attend plutôt qu'il se voie fini
+/// (`fermeture_apres_rendu`) — jamais un `fil.join()` bloquant depuis l'interface.
+fn fermeture_pendant_un_rendu(rendu_en_cours: bool) -> bool {
+    rendu_en_cours
+}
+
 fn chemin_fiches() -> PathBuf {
     noyau::systeme::donnees().join("fiches.json")
 }
@@ -768,6 +781,8 @@ impl Monteur {
             ouvrir_modele: false,
             ouvrir_quitter: false,
             quitter: false,
+            file_en_pause: false,
+            fermeture_apres_rendu: false,
             // Un déroulé d'essai n'en veut pas : la boîte cacherait la fenêtre.
             ouvrir_ce_qu_il_faut: aide::a_montrer_au_lancement() && std::env::var_os("MONTEUR2_SCENARIO").is_none(),
             ouvrir_a_propos: false,
@@ -1167,7 +1182,9 @@ impl Monteur {
     }
 
     fn lancer_suivant(&mut self) {
-        if self.rendu.is_some() {
+        // L'ARRÊT MET LA FILE EN PAUSE (11/12/2026, Christophe : « Arrêter le rendu » sur un réel ne doit
+        // pas laisser repartir tout seul celui d'après) : elle attend « Reprendre la file ».
+        if self.rendu.is_some() || self.file_en_pause {
             return;
         }
         let Some(t) = self.file.iter_mut().find(|t| matches!(t.etat, EtatTravail::Attente)) else { return };
@@ -1180,8 +1197,9 @@ impl Monteur {
         let nom = t.nom.clone();
         let fil = std::thread::spawn(move || {
             // UN RENDU PLUS RAPIDE (08/12/2026, `docs/quinze-idees.md`, idée 8) : l'encodeur de la carte graphique, essayé
-            // une fois au premier rendu puis retenu ; x264 s'il n'y en a pas, ou s'il a échoué une fois.
-            let encodeur = noyau::encodeur::encodeur_du_poste();
+            // une fois au premier rendu puis retenu ; x264 s'il n'y en a pas, ou s'il a échoué une fois. Un réel (un
+            // filtre d'image) ne retente plus la carte une fois qu'elle a échoué dessus cette séance (11/12/2026).
+            let encodeur = noyau::encodeur::encodeur_pour_filtre(reel.is_some());
             if let Ok(mut e) = s.encodeur.lock() {
                 *e = encodeur;
             }
@@ -1306,6 +1324,19 @@ impl Monteur {
         });
         ui.spacing();
         ui.text_colored(charte::c(charte::TEXT_2), "File d'attente : les rendus tournent en fond, tu continues à monter.");
+        // LA FILE S'ARRÊTE AVEC LE RENDU (11/12/2026) : « Arrêter le rendu » met la file en pause, ceux qui
+        // attendaient ne partent plus tout seuls ; il faut le redire explicitement pour les reprendre.
+        if self.file_en_pause {
+            ui.same_line();
+            ui.text_colored(charte::c(charte::ALERTE), "en pause");
+            if self.file.iter().any(|t| matches!(t.etat, EtatTravail::Attente)) {
+                ui.same_line();
+                if ui.small_button("Reprendre la file") {
+                    self.file_en_pause = false;
+                    self.lancer_suivant();
+                }
+            }
+        }
         let mut retirer = None;
         ui.child_window("file").size([0.0, -40.0]).border(true).build(ui, || {
             if self.file.is_empty() {
@@ -3177,10 +3208,22 @@ impl Application for Monteur {
 
     /// FERMER PENDANT UN TÉLÉCHARGEMENT (23/11/2026, Christophe : « si je ferme le Monteur, ça va couper le
     /// téléchargement ») : la fenêtre ne se ferme pas tout de suite, une boîte le demande d'abord.
+    /// FERMER PENDANT UN RENDU (11/12/2026) : jamais en attendant son fil depuis l'interface (ça gèlerait
+    /// la fenêtre, KDE la grise — vu par Christophe en arrêtant un réel) ; l'arrêt est demandé, la fermeture
+    /// attend que `frame` le voie fini (`fermeture_apres_rendu`), sans jamais bloquer l'interface.
     fn event(&mut self, context: &mut EventContext<'_>) -> Result<(), RunError> {
         if context.exit_requested() && self.telechargement.is_some() && !self.quitter {
             context.cancel_exit();
             self.ouvrir_quitter = true;
+        }
+        if context.exit_requested() && fermeture_pendant_un_rendu(self.rendu.is_some()) {
+            context.cancel_exit();
+            if let Some(r) = &self.rendu {
+                r.suivi.arret.store(true, std::sync::atomic::Ordering::Relaxed);
+                r.suivi.arret_utilisateur.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.fermeture_apres_rendu = true;
+            self.message = "Fermeture : le rendu en cours s'arrête…".into();
         }
         Ok(())
     }
@@ -3251,6 +3294,11 @@ impl Application for Monteur {
             }
             self.a_changer = Some(self.dossier.chemin.clone());
             self.lancer_suivant();
+        }
+        // FERMER PENDANT UN RENDU (11/12/2026) : la fermeture, annulée dans `event`, se termine ici une fois
+        // que le rendu (arrêté plus haut) se voit vraiment fini — jamais en attendant son fil.
+        if self.fermeture_apres_rendu && self.rendu.is_none() {
+            context.request_exit();
         }
         if let Some(r) = &self.prise_choisie
             && let Ok(choix) = r.try_recv()
@@ -3708,6 +3756,12 @@ impl Application for Monteur {
                     ui.same_line();
                     if ui.small_button("Arrêter le rendu") {
                         r.suivi.arret.store(true, std::sync::atomic::Ordering::Relaxed);
+                        // UN ARRÊT VRAIMENT DEMANDÉ (11/12/2026) : `arret_utilisateur` ne sera jamais effacé par
+                        // une reprise avec un autre encodeur (voir `rendu::rendre`), et la file se met en pause
+                        // (ceux qui attendaient ne partent plus tout seuls).
+                        r.suivi.arret_utilisateur.store(true, std::sync::atomic::Ordering::Relaxed);
+                        self.file_en_pause = true;
+                        self.message = "Arrêt demandé : la file est en pause, les réels qui restaient attendent.".into();
                     }
                 }
                 if let Some(t) = &self.telechargement {
@@ -3838,6 +3892,15 @@ fn main() {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// FERMER PENDANT UN RENDU (11/12/2026) : la fermeture s'annule tant qu'un rendu tourne, elle n'attend
+    /// jamais son fil. Sabotage : faire toujours retourner `false` fait échouer la première assertion (la
+    /// fenêtre se fermerait, rejoignant le fil du rendu en cours — ce qui gèle l'interface).
+    #[test]
+    fn la_fermeture_attend_la_fin_du_rendu_sans_bloquer() {
+        assert!(fermeture_pendant_un_rendu(true), "un rendu tourne : la fermeture s'annule");
+        assert!(!fermeture_pendant_un_rendu(false), "rien ne tourne : elle peut se faire");
+    }
 
     /// LA DEMANDE DE JOURNAL (idée 1) : la réponse se dit dès qu'un journal paraît ; muet au bout de 3 s, l'avertissement
     /// d'avant revient.

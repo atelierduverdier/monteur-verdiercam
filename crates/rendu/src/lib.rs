@@ -46,11 +46,17 @@ pub struct Suivi {
     pub encodeur: Mutex<Encodeur>,
     /// L'encodeur de la carte a échoué : le rendu a été refait avec x264.
     pub repli: AtomicBool,
+    /// UN ARRÊT VRAIMENT DEMANDÉ (11/12/2026, Christophe : « Arrêter le rendu » n'a pas arrêté le réel).
+    /// `arret` sert aussi en interne (l'encodeur qui refuse une image le lève lui-même, pour dérouler
+    /// proprement) et est remis à faux pour relancer un rendu avec un autre encodeur ; ce drapeau-ci ne
+    /// dit qu'une chose, posée par le bouton ou la fermeture, et n'est JAMAIS remis à faux par le rendu
+    /// lui-même : `rendre` le lit pour ne jamais effacer la demande de Christophe au profit d'une reprise.
+    pub arret_utilisateur: AtomicBool,
 }
 
 impl Suivi {
     fn fin_de_lecture(&self) -> bool {
-        self.arret.load(Ordering::Relaxed) || self.assez.load(Ordering::Relaxed)
+        self.arret.load(Ordering::Relaxed) || self.arret_utilisateur.load(Ordering::Relaxed) || self.assez.load(Ordering::Relaxed)
     }
 
     pub fn fraction(&self) -> f64 {
@@ -737,16 +743,35 @@ impl Echec {
     }
 }
 
+/// Un échec de l'encodeur de la carte retente avec x264 — SAUF si Christophe avait vraiment demandé l'arrêt
+/// (11/12/2026) : l'honorer alors plutôt que d'effacer sa demande pour tout refaire. `arret` (interne) est
+/// aussi levé quand l'encodeur refuse une image : sans ce garde sur `arret_utilisateur`, un pilote qui échoue
+/// PENDANT qu'on vient de cliquer « Arrêter le rendu » relançait tout le rendu, ignorant le clic.
+fn apres_echec_materiel(arret_utilisateur: bool) -> bool {
+    !arret_utilisateur
+}
+
 /// Le rendu, avec l'encodeur de `suivi`. Si c'est celui de la carte et qu'il échoue, le rendu est refait avec x264
-/// (`suivi.repli` le dit) : la vidéo n'est jamais perdue pour un pilote capricieux.
+/// (`suivi.repli` le dit), sauf arrêt vraiment demandé : la vidéo n'est jamais perdue pour un pilote capricieux,
+/// et un arrêt demandé n'est jamais effacé par cette reprise.
 pub fn rendre(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, sortie: &Path, suivi: &Suivi) -> Result<(), Erreur> {
     let enc = suivi.encodeur.lock().map(|e| *e).unwrap_or_default();
     match rendre_avec(video, montage, voix, pre, sortie, suivi, enc) {
-        // Un arrêt demandé laisse l'encodeur finir sans erreur : un encodeur en échec a donc vraiment échoué (c'est lui
-        // qui a levé `arret`, en refusant les images).
-        Err(Echec::Encodeur(e)) if enc.materiel() => {
+        Err(Echec::Encodeur(e)) if enc.materiel() && !apres_echec_materiel(suivi.arret_utilisateur.load(Ordering::Relaxed)) => {
+            eprintln!("{} a échoué ({}) mais l'arrêt était déjà demandé : pas de reprise", enc.nom(), e.0);
+            Err(Erreur("Rendu arrêté.".into()))
+        }
+        Err(Echec::Encodeur(e)) if enc.materiel() && apres_echec_materiel(suivi.arret_utilisateur.load(Ordering::Relaxed)) => {
             eprintln!("{} a échoué ({}) : le rendu repart avec x264", enc.nom(), e.0);
             suivi.repli.store(true, Ordering::Relaxed);
+            // RETENU POUR LA SÉANCE SEULEMENT QUAND UN FILTRE D'IMAGE EST EN JEU (11/12/2026, le recadrage
+            // d'un réel) : h264_vaapi y échoue systématiquement ; on ne l'écrit pas sur le disque
+            // (`noyau::encodeur::retenir_x264`, fait par l'appelant pour un rendu SANS filtre, qui lui marche),
+            // pour ne pas priver un rendu sans filtre de la carte la prochaine fois. Cette séance n'essaiera
+            // plus la carte pour un réel.
+            if pre.image.is_some() {
+                noyau::encodeur::VAAPI_AVEC_FILTRE_ECHOUE.store(true, Ordering::Relaxed);
+            }
             suivi.arret.store(false, Ordering::Relaxed);
             if let Ok(mut m) = suivi.encodeur.lock() {
                 *m = Encodeur::X264;
@@ -1428,5 +1453,31 @@ mod tests_volume {
         assert_eq!(filtre_depuis_mesure(&bloc("-inf"), &v), None);
         assert_eq!(filtre_depuis_mesure(&bloc("-70.00"), &v), None);
         assert_eq!(filtre_depuis_mesure("rien", &v), None);
+    }
+}
+
+#[cfg(test)]
+mod tests_arret {
+    use super::*;
+
+    /// UN ARRÊT VRAIMENT DEMANDÉ N'EST JAMAIS EFFACÉ PAR UNE REPRISE (11/12/2026, Christophe : « Arrêter le
+    /// rendu » n'a pas arrêté le réel — h264_vaapi échoue à chaque réel, et la reprise avec x264 remettait
+    /// `arret` à faux, discrètement). Sabotage : faire retourner `true` sans condition fait échouer la
+    /// première assertion (on retenterait même avec l'arrêt demandé).
+    #[test]
+    fn apres_echec_materiel_honore_un_arret_deja_demande() {
+        assert!(!apres_echec_materiel(true), "l'arrêt déjà demandé doit être honoré, pas effacé par une reprise");
+        assert!(apres_echec_materiel(false), "sans arrêt demandé, on retente avec x264 comme avant");
+    }
+
+    /// `fin_de_lecture` s'arrête aussi sur une vraie demande d'arrêt, séparée de `arret` (qui sert en
+    /// interne et se remet à faux). Sabotage : ne tester que `arret` dans `fin_de_lecture` fait échouer
+    /// cette assertion.
+    #[test]
+    fn arret_utilisateur_arrete_la_lecture() {
+        let suivi = Suivi::default();
+        assert!(!suivi.fin_de_lecture());
+        suivi.arret_utilisateur.store(true, Ordering::Relaxed);
+        assert!(suivi.fin_de_lecture(), "une vraie demande d'arrêt doit arrêter la lecture");
     }
 }

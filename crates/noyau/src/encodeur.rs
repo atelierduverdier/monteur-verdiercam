@@ -7,6 +7,7 @@
 //! (preset medium, crf 18), SSIM 0,998 entre les deux.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Un encodeur H.264.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -155,6 +156,20 @@ pub fn encodeur_du_poste() -> Encodeur {
     e
 }
 
+/// H264_VAAPI ÉCHOUE SYSTÉMATIQUEMENT SUR LE CHEMIN D'UN RÉEL (11/12/2026, son recadrage vertical : voir
+/// `rendu::rendre`). Mémorisé pour cette SÉANCE SEULEMENT (pas sur le disque, à la différence de
+/// `chemin_retenu`) : un rendu sans filtre d'image continue d'essayer la carte, qui marche pour lui ; un
+/// réel ne la retentera plus après son premier échec, pour ne pas payer le coût de l'essai à chaque réel.
+/// Remis à faux au lancement du Monteur.
+pub static VAAPI_AVEC_FILTRE_ECHOUE: AtomicBool = AtomicBool::new(false);
+
+/// L'encodeur à prendre pour un rendu qui a un filtre d'image (`Prereglage.image`, un réel) : comme
+/// `encodeur_du_poste`, sauf si la carte a déjà échoué cette séance sur un filtre — x264 d'office alors,
+/// sans même l'essayer.
+pub fn encodeur_pour_filtre(image_filtre: bool) -> Encodeur {
+    if image_filtre && VAAPI_AVEC_FILTRE_ECHOUE.load(Ordering::Relaxed) { Encodeur::X264 } else { encodeur_du_poste() }
+}
+
 /// Le rendu de la carte a échoué : x264 désormais, sur ce poste.
 pub fn retenir_x264() {
     let _ = std::fs::write(chemin_retenu(), Encodeur::X264.nom());
@@ -176,6 +191,16 @@ mod tests {
         assert_eq!(choisir(None, |e| e == second), (second, true));
         assert_eq!(choisir(Some("charabia"), |e| e == second), (second, true));
         assert_eq!(choisir(None, |_| false), (Encodeur::X264, true), "rien ne marche : x264, retenu");
+    }
+
+    /// H264_VAAPI ÉCHOUE SYSTÉMATIQUEMENT SUR LE CHEMIN D'UN RÉEL (11/12/2026, son recadrage vertical) : mémorisé
+    /// pour la séance (pas sur le disque), un AUTRE réel prend x264 d'office, sans même la réessayer. Sabotage :
+    /// ignorer `VAAPI_AVEC_FILTRE_ECHOUE` dans `encodeur_pour_filtre` fait échouer cette assertion.
+    #[test]
+    fn un_filtre_qui_a_deja_fait_echouer_la_carte_ne_la_retente_plus() {
+        VAAPI_AVEC_FILTRE_ECHOUE.store(true, Ordering::Relaxed);
+        assert_eq!(encodeur_pour_filtre(true), Encodeur::X264, "mémorisé : x264 sans même essayer");
+        VAAPI_AVEC_FILTRE_ECHOUE.store(false, Ordering::Relaxed);
     }
 
     /// x264 garde ses réglages d'avant ; un encodeur de la carte vise un débit ; VAAPI veut son périphérique et ses
