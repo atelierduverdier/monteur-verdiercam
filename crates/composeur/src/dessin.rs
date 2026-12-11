@@ -580,12 +580,93 @@ mod tests_zooms {
     #[test]
     fn zooms_decoches_image_entiere() {
         let mut m = Montage { duree: 10.0, largeur: 1920, hauteur: 1080, ..Montage::default() };
-        m.zooms.push(noyau::montage::Zoom { debut: 2.0, fin: 8.0, facteur: 2.0, cx: 0.25, cy: 0.25, origine: "main".into(), libelle: String::new(), autres: Default::default() });
+        m.zooms.push(noyau::montage::Zoom { debut: 2.0, fin: 8.0, facteur: 2.0, cx: 0.25, cy: 0.25, origine: "main".into(), libelle: String::new(), actif: true, autres: Default::default() });
         let polices = Polices::charger();
         let (_, _, l, _) = Compositeur::new(&m, &polices).vue(5.0, 1920.0, 1080.0);
         assert!(l < 1000.0, "cochée, le zoom resserre : {l}");
         m.reglages.montrer_zooms = false;
         assert_eq!(Compositeur::new(&m, &polices).vue(5.0, 1920.0, 1080.0), (0.0, 0.0, 1920.0, 1080.0));
         assert_eq!(m.zooms.len(), 1);
+    }
+
+    /// LES ZOOMS ÉTEINTS D'OFFICE (11/12/2026) : un zoom proposé (`actif: false`) ne s'applique pas,
+    /// même avec « Montrer les zooms » cochée ; il reste dans le montage, prêt à s'allumer. Sabotage :
+    /// retirer `z.actif` du filtre de `cles_zoom` (`montage.rs`) fait échouer la deuxième assertion.
+    #[test]
+    fn un_zoom_propose_ne_s_applique_pas() {
+        let mut m = Montage { duree: 10.0, largeur: 1920, hauteur: 1080, ..Montage::default() };
+        m.zooms.push(noyau::montage::Zoom {
+            debut: 2.0,
+            fin: 8.0,
+            facteur: 2.0,
+            cx: 0.25,
+            cy: 0.25,
+            origine: "journal".into(),
+            libelle: String::new(),
+            actif: false,
+            autres: Default::default(),
+        });
+        assert!(m.reglages.montrer_zooms, "cochée par défaut");
+        assert_eq!(Compositeur::new(&m, &Polices::charger()).vue(5.0, 1920.0, 1080.0), (0.0, 0.0, 1920.0, 1080.0), "proposé, pas allumé : l'image reste entière");
+        m.zooms[0].actif = true;
+        let (_, _, l, _) = Compositeur::new(&m, &Polices::charger()).vue(5.0, 1920.0, 1080.0);
+        assert!(l < 1000.0, "allumé, il resserre enfin : {l}");
+    }
+}
+
+#[cfg(test)]
+mod tests_lumiere {
+    use super::*;
+    use noyau::montage::Etiquette;
+
+    fn avec_etiquette_reglage() -> Montage {
+        let mut m = Montage { duree: 10.0, largeur: 200, hauteur: 100, ..Montage::default() };
+        m.etiquettes.push(Etiquette {
+            debut: 0.0,
+            fin: 5.0,
+            texte: "Essai".into(),
+            x: 0.5,
+            y: 0.5,
+            genre: "reglage".into(),
+            origine: "main".into(),
+            rect: Some(vec![0.4, 0.4, 0.2, 0.2]),
+            autres: Default::default(),
+        });
+        m
+    }
+
+    /// LA MISE EN LUMIÈRE ASSOMBRIT TROP (11/12/2026, Christophe : « je commence à dessiner sur un
+    /// fond foncé et c'est pas terrible »). Éteinte par défaut : un coin loin du réglage mis en
+    /// évidence reste tel quel. Sabotage : remettre `mettre_en_lumiere: true` dans
+    /// `Reglages::default` (`montage.rs`) fait échouer la première assertion (le coin serait
+    /// assombri).
+    #[test]
+    fn eteinte_par_defaut_le_fond_ne_s_assombrit_plus() {
+        let m = avec_etiquette_reglage();
+        assert!(!m.reglages.mettre_en_lumiere, "éteinte par défaut sur un montage neuf");
+        let polices = Polices::charger();
+        let mut pixmap = Pixmap::new(200, 100).unwrap();
+        pixmap.fill(Color::WHITE);
+        let cible = R::new(0.0, 0.0, 200.0, 100.0);
+        Compositeur::new(&m, &polices).peindre_calque(&mut pixmap.as_mut(), 2.0, cible, (0.0, 0.0, 200.0, 100.0), 200.0, 100.0);
+        let coin = pixmap.pixel(5, 5).unwrap().demultiply();
+        assert_eq!((coin.red(), coin.green(), coin.blue()), (255, 255, 255), "le fond, loin du réglage, reste blanc");
+    }
+
+    /// Rallumée (l'utilisateur recoche la case) : le fond s'assombrit bien autour du réglage, comme
+    /// avant cette règle — la case reste disponible, seul le réglage par défaut change.
+    #[test]
+    fn rallumee_le_fond_s_assombrit_toujours() {
+        let mut m = avec_etiquette_reglage();
+        // La mise en lumière entoure l'étiquette : sans étiquette montrée, rien à entourer.
+        m.reglages.montrer_etiquettes = true;
+        m.reglages.mettre_en_lumiere = true;
+        let polices = Polices::charger();
+        let mut pixmap = Pixmap::new(200, 100).unwrap();
+        pixmap.fill(Color::WHITE);
+        let cible = R::new(0.0, 0.0, 200.0, 100.0);
+        Compositeur::new(&m, &polices).peindre_calque(&mut pixmap.as_mut(), 2.0, cible, (0.0, 0.0, 200.0, 100.0), 200.0, 100.0);
+        let coin = pixmap.pixel(5, 5).unwrap().demultiply();
+        assert!(coin.red() < 255, "rallumée, le fond s'assombrit : {}", coin.red());
     }
 }

@@ -48,6 +48,15 @@ pub struct Zoom {
     /// Ce sur quoi on zoome (pour s'y retrouver).
     #[serde(default)]
     pub libelle: String,
+    /// LES ZOOMS ÉTEINTS D'OFFICE (11/12/2026, Christophe : « ça me donne le tournis »). Un zoom
+    /// proposé reste dans le montage, mais ne s'applique plus tout seul : il s'allume un par un,
+    /// dans la visionneuse ou la ligne de temps, comme une coupe proposée (`Coupe::active`), mais
+    /// sans l'équivalent côté Monteur 1 (`montage.py`), qui n'a jamais connu ça. Absent (un montage
+    /// d'avant cette règle) : actif, comme avant — ses zooms ont déjà été vus et jugés bons, pas de
+    /// raison de les éteindre d'un coup sous les pieds de Christophe. Écrit seulement éteint, pour
+    /// qu'un montage où tout reste actif se relise à l'identique par le Monteur 1.
+    #[serde(default = "vrai", skip_serializing_if = "est_vrai")]
+    pub actif: bool,
     #[serde(flatten)]
     pub autres: Autres,
 }
@@ -57,6 +66,8 @@ impl Zoom {
         1.8
     }
 
+    /// Un zoom posé à la main (dans la visionneuse ou la ligne de temps) : actif tout de suite,
+    /// Christophe vient de le choisir lui-même.
     pub fn nouveau(debut: f64, fin: f64) -> Self {
         Self {
             debut,
@@ -66,6 +77,7 @@ impl Zoom {
             cy: 0.5,
             origine: main(),
             libelle: String::new(),
+            actif: true,
             autres: Autres::new(),
         }
     }
@@ -334,6 +346,14 @@ impl Webcam {
 #[serde(default)]
 pub struct Reglages {
     pub montrer_clics: bool,
+    /// LES ÉTIQUETTES ENCOMBRENT (11/12/2026, Christophe : « on clique sur Nouveautés, j'ai 2 fois
+    /// Nouveauté qui apparaît, donc ça fait beaucoup de choses […] on va garder les clics, mais le
+    /// fait de montrer en gros là où on clique, on va le retirer »). Éteintes par défaut pour un
+    /// montage neuf (`Reglages::default`, plus bas), les ronds des clics restant allumés
+    /// (`montrer_clics`, au-dessus, ne change pas) ; un montage d'avant cette règle, sans ce champ
+    /// dans son fichier, les garde allumées comme avant (`default = "vrai"` l'emporte ici sur le
+    /// défaut du conteneur).
+    #[serde(default = "vrai")]
     pub montrer_etiquettes: bool,
     pub montrer_sous_titres: bool,
     /// Hauteur du texte, en fraction de la hauteur de l'image.
@@ -342,12 +362,19 @@ pub struct Reglages {
     pub incruster_sous_titres: bool,
     /// Secondes ajoutées aux temps du journal (calage fin).
     pub decalage_journal: f64,
+    /// LA MISE EN LUMIÈRE ASSOMBRIT TROP (11/12/2026, Christophe : « je commence à dessiner sur un
+    /// fond foncé et c'est pas terrible »). Éteinte par défaut pour un montage neuf
+    /// (`Reglages::default`, plus bas) ; un montage d'avant cette règle, sans ce champ dans son
+    /// fichier, la garde allumée comme avant (`default = "vrai"` l'emporte ici sur le défaut du
+    /// conteneur) : son rendu ne change pas sous les pieds de Christophe tant qu'il ne la décoche
+    /// pas lui-même.
+    #[serde(default = "vrai")]
     pub mettre_en_lumiere: bool,
     pub calage_auto: bool,
     /// Durée du fondu à chaque coupe, en secondes ; 0 : coupes franches.
     #[serde(skip_serializing_if = "fondu_par_defaut")]
     pub fondu: f64,
-    /// Le carton « Fait avec VerdierCAM » à la fin de la vidéo avec vignette ; écrit seulement décoché, le
+    /// Le carton « Réalisé avec VerdierCAM » à la fin de la vidéo avec vignette ; écrit seulement décoché, le
     /// Monteur 1 ne le connaît pas.
     #[serde(skip_serializing_if = "est_vrai")]
     pub carton_fin: bool,
@@ -381,12 +408,16 @@ impl Default for Reglages {
     fn default() -> Self {
         Self {
             montrer_clics: true,
-            montrer_etiquettes: true,
+            montrer_etiquettes: false,
             montrer_sous_titres: true,
             taille_sous_titres: 0.042,
             incruster_sous_titres: true,
             decalage_journal: 0.0,
-            mettre_en_lumiere: true,
+            // LA MISE EN LUMIÈRE ASSOMBRIT TROP (11/12/2026, Christophe : « je commence à dessiner
+            // sur un fond foncé et c'est pas terrible »). Éteinte par défaut pour un montage neuf ;
+            // ce champ est toujours écrit (pas de `skip_serializing_if`), donc un montage déjà
+            // enregistré garde la valeur qu'il avait, true ou false.
+            mettre_en_lumiere: false,
             calage_auto: true,
             fondu: FONDU_DEFAUT,
             carton_fin: true,
@@ -723,7 +754,7 @@ fn adoucir(u: f64) -> f64 {
 /// Les points clés de la courbe de zoom. Chaque zoom monte de 1 à son facteur pendant `RAMPE`,
 /// tient, puis redescend ; deux zooms qui se suivent de près s'enchaînent.
 pub fn cles_zoom(zooms: &[Zoom]) -> Vec<Cle> {
-    let mut zs: Vec<&Zoom> = zooms.iter().filter(|z| z.fin - z.debut > 0.05).collect();
+    let mut zs: Vec<&Zoom> = zooms.iter().filter(|z| z.actif && z.fin - z.debut > 0.05).collect();
     zs.sort_by(|a, b| a.debut.total_cmp(&b.debut));
     let mut cles = Vec::new();
     for (i, z) in zs.iter().enumerate() {
@@ -913,5 +944,91 @@ mod tests_marques {
         let relu = Montage::depuis_valeur(m.en_valeur()).unwrap();
         assert_eq!(relu.marques, vec![5.0, 30.0, 80.0]);
         assert!(Montage::default().en_valeur().get("marques").is_none(), "sans marque, rien d'écrit");
+    }
+}
+
+#[cfg(test)]
+mod tests_zooms_actifs {
+    use super::*;
+
+    /// LES ZOOMS ÉTEINTS D'OFFICE (11/12/2026, Christophe : « ça me donne le tournis »). Un montage
+    /// d'avant cette règle (sans `actif` dans ses zooms) les garde allumés : ils ont déjà été vus et
+    /// jugés bons. Un zoom posé à la main (`Zoom::nouveau`) est actif tout de suite. `cles_zoom`
+    /// n'applique que les zooms actifs.
+    #[test]
+    fn un_vieux_montage_garde_ses_zooms_allumes() {
+        let ancien = serde_json::json!({
+            "format": 1, "video": "x.mp4", "duree": 10, "largeur": 100, "hauteur": 100,
+            "zooms": [{"debut": 2.0, "fin": 6.0, "facteur": 2.0}],
+        });
+        let m = Montage::depuis_valeur(ancien).unwrap();
+        assert!(m.zooms[0].actif, "sans le champ, actif comme avant cette règle");
+        assert!(!cles_zoom(&m.zooms).is_empty(), "et donc appliqué");
+    }
+
+    #[test]
+    fn un_zoom_pose_a_la_main_est_actif_tout_de_suite() {
+        assert!(Zoom::nouveau(1.0, 2.0).actif);
+    }
+
+    /// `cles_zoom` : seuls les zooms actifs comptent. Sabotage : retirer `z.actif &&` du filtre de
+    /// `cles_zoom` fait échouer la deuxième assertion (`cles_zoom` ne serait plus vide).
+    #[test]
+    fn cles_zoom_ignore_les_zooms_proposes() {
+        let mut z = Zoom::nouveau(2.0, 6.0);
+        z.actif = false;
+        assert!(cles_zoom(&[z.clone()]).is_empty(), "proposé, pas allumé : aucune clé");
+        z.actif = true;
+        assert!(!cles_zoom(&[z]).is_empty(), "allumé : des clés");
+    }
+}
+
+#[cfg(test)]
+mod tests_mettre_en_lumiere {
+    use super::*;
+
+    /// LA MISE EN LUMIÈRE ASSOMBRIT TROP (11/12/2026). Un montage neuf l'a éteinte ; un montage
+    /// d'avant cette règle, sans ce champ dans son fichier, la garde allumée (son rendu ne doit pas
+    /// changer tout seul). Sabotage : retirer `default = "vrai"` du champ (`mettre_en_lumiere`, plus
+    /// haut) fait échouer la deuxième assertion (le vieux montage se lirait éteint).
+    #[test]
+    fn eteinte_pour_un_montage_neuf_allumee_pour_un_vieux() {
+        assert!(!Reglages::default().mettre_en_lumiere, "éteinte par défaut, montage neuf");
+        // Un vrai vieux montage (mesuré sur un fichier de Christophe) : un objet « reglages », mais
+        // sans `mettre_en_lumiere`, qui n'existait pas encore.
+        let ancien = serde_json::json!({
+            "format": 1, "video": "x.mp4", "duree": 10, "largeur": 100, "hauteur": 100,
+            "reglages": {"montrer_clics": true, "montrer_etiquettes": true, "montrer_sous_titres": true},
+        });
+        let m = Montage::depuis_valeur(ancien).unwrap();
+        assert!(m.reglages.mettre_en_lumiere, "sans le champ, allumée comme avant cette règle");
+    }
+}
+
+#[cfg(test)]
+mod tests_etiquettes_eteintes {
+    use super::*;
+
+    /// LES ÉTIQUETTES ENCOMBRENT (11/12/2026, point 1). Un montage neuf les a éteintes ; un montage
+    /// d'avant cette règle, sans ce champ dans son fichier, les garde allumées. Sabotage : retirer
+    /// `default = "vrai"` du champ (`montrer_etiquettes`, plus haut) fait échouer la deuxième
+    /// assertion (le vieux montage se lirait éteint).
+    #[test]
+    fn eteintes_pour_un_montage_neuf_allumees_pour_un_vieux() {
+        assert!(!Reglages::default().montrer_etiquettes, "éteintes par défaut, montage neuf");
+        let ancien = serde_json::json!({
+            "format": 1, "video": "x.mp4", "duree": 10, "largeur": 100, "hauteur": 100,
+            "reglages": {"montrer_clics": true, "montrer_sous_titres": true},
+        });
+        let m = Montage::depuis_valeur(ancien).unwrap();
+        assert!(m.reglages.montrer_etiquettes, "sans le champ, allumées comme avant cette règle");
+    }
+
+    /// LES RONDS DES CLICS RESTENT ALLUMÉS (11/12/2026, point 2 : « on va garder les clics »).
+    /// Sabotage : passer `montrer_clics` à `false` dans `Reglages::default` fait échouer cette
+    /// assertion.
+    #[test]
+    fn les_clics_restent_allumes_d_office() {
+        assert!(Reglages::default().montrer_clics, "les clics ne changent pas, seules les étiquettes s'éteignent");
     }
 }

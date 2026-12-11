@@ -9,7 +9,7 @@ pub enum Manque {
     Vignette,
     /// Le titre de la vignette (et de YouTube) est vide.
     Titre,
-    /// Le carton « Fait avec VerdierCAM » est décoché.
+    /// Le carton « Réalisé avec VerdierCAM » est décoché.
     Carton,
     /// Des sous-titres que personne n'a relus (le panneau Texte jamais ouvert pour cette prise).
     TexteNonRelu,
@@ -21,7 +21,7 @@ impl Manque {
         match self {
             Manque::Vignette => "Vignette pas écrite : ni 3 s en tête, ni version avec vignette",
             Manque::Titre => "Titre vide",
-            Manque::Carton => "Pas de carton « Fait avec VerdierCAM » à la fin",
+            Manque::Carton => "Pas de carton « Réalisé avec VerdierCAM » à la fin",
             Manque::TexteNonRelu => "Sous-titres pas relus",
         }
     }

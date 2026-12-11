@@ -12,6 +12,16 @@ use tiny_skia::{Color, FillRule, FilterQuality, Paint, Pixmap, PixmapPaint, Pixm
 use crate::police::Polices;
 
 const LOGO: &[u8] = include_bytes!("../../../ressources/logo-verdiercam-60.png");
+/// LE LOGO NET DU CARTON DE FIN (11/12/2026, Christophe : le logo du carton, un PNG de 60 px grossi
+/// trois fois, est flou). Rastérisé directement à sa taille finale (180 × 180, `outils/logo-carton.sh`
+/// depuis `logo-verdiercam.svg` du dépôt `verdiercam-imgui`), posé sans l'agrandir : net.
+const LOGO_CARTON: &[u8] = include_bytes!("../../../ressources/logo-verdiercam-180.png");
+/// LA MUSIQUE DU CARTON (11/12/2026, Christophe : « Oui, pour la musique de générique, elle est
+/// chouette »). Copie de « 18-le-generique.mp3 » (`~/VerdierCAM/Vidéos/Musiques`, l'original n'est
+/// ni déplacé ni modifié), composée pour cet usage : quatre mesures, 8,6 s, qui se termine seule.
+/// Écrite à côté de l'image du carton au moment du rendu (`rendu::monter`), jouée dessous avec un
+/// fondu à l'entrée et à la sortie, puis effacée comme elle.
+pub const MUSIQUE_CARTON: &[u8] = include_bytes!("../../../ressources/musique-carton.mp3");
 
 /// L'image de la vidéo commence à x = 634.
 pub const BANDEAU: i64 = 634;
@@ -196,15 +206,34 @@ mod tests_titre {
     }
 }
 
-/// Le carton « Fait avec VerdierCAM », 1280 × 720, sur le fond du montage (la vidéo s'y fond sans bord) : le logo,
-/// la phrase, l'adresse.
+/// La phrase du carton de fin (11/12/2026, Christophe : « Réalisé avec VerdierCAM » au lieu de
+/// « Fait avec VerdierCAM »).
+pub const PHRASE_CARTON: &str = "Réalisé avec VerdierCAM";
+/// Le corps d'office de la phrase ; réduit juste assez si elle dépasse (`corps_qui_tient`).
+const CORPS_PHRASE: f32 = 72.0;
+/// Air gardé de chaque côté de la phrase.
+const MARGE_PHRASE: f32 = 60.0;
+
+/// Le plus grand corps, pas plus que `corps`, où `texte` tient dans `largeur` (moins deux fois
+/// `MARGE_PHRASE`) ; par pas de 1 px, comme une recherche à la main.
+fn corps_qui_tient(polices: &Polices, texte: &str, gras: bool, corps: f32, largeur: f32) -> f32 {
+    let tient = largeur - 2.0 * MARGE_PHRASE;
+    let mut c = corps;
+    while c > 10.0 && polices.de(gras).avance(texte, c) > tient {
+        c -= 1.0;
+    }
+    c
+}
+
+/// Le carton « Réalisé avec VerdierCAM », 1280 × 720, sur le fond du montage (la vidéo s'y fond sans bord) : le
+/// logo, la phrase, l'adresse.
 pub fn carton_de_fin(polices: &Polices) -> Pixmap {
     let fond = u32::from_str_radix(noyau::FOND_MONTAGE.trim_start_matches("0x"), 16).unwrap_or(0x121214);
     let mut v = Pixmap::new(VIGNETTE_L as u32, VIGNETTE_H as u32).expect("taille fixe");
     v.fill(Color::from_rgba8((fond >> 16) as u8, (fond >> 8) as u8, fond as u8, 255));
-    if let Ok(logo) = Pixmap::decode_png(LOGO) {
-        // Le logo à trois fois sa taille, au-dessus de la phrase.
-        let tr = Transform::from_translate(640.0 - 90.0, 170.0).pre_scale(3.0, 3.0);
+    if let Ok(logo) = Pixmap::decode_png(LOGO_CARTON) {
+        // Déjà à sa taille finale (180 × 180) : posé tel quel, net, au-dessus de la phrase.
+        let tr = Transform::from_translate(640.0 - 90.0, 170.0);
         v.draw_pixmap(0, 0, logo.as_ref(), &PixmapPaint { quality: FilterQuality::Bicubic, ..PixmapPaint::default() }, tr, None);
     }
     let centre = |v: &mut Pixmap, t: &str, gras: bool, corps: f32, c, y: f32| {
@@ -213,7 +242,8 @@ pub fn carton_de_fin(polices: &Polices) -> Pixmap {
             v.fill_path(&chemin, &plein(c, true), FillRule::Winding, Transform::identity(), None);
         }
     };
-    centre(&mut v, "Fait avec VerdierCAM", true, 72.0, BLANC, 470.0);
+    let corps = corps_qui_tient(polices, PHRASE_CARTON, true, CORPS_PHRASE, VIGNETTE_L as f32);
+    centre(&mut v, PHRASE_CARTON, true, corps, BLANC, 470.0);
     centre(&mut v, "verdiercam.fr", false, 40.0, ORANGE, 545.0);
     v
 }
@@ -263,5 +293,33 @@ mod tests_marque {
         assert_eq!((px(5, 5).red(), px(5, 5).green(), px(5, 5).blue()), (0x12, 0x12, 0x14), "le fond du montage");
         let blancs = (300..980).filter(|&x| (430..480).any(|y| px(x, y).red() > 240 && px(x, y).blue() > 240)).count();
         assert!(blancs > 100, "la phrase est écrite : {blancs}");
+    }
+
+    /// LA PHRASE DU CARTON (11/12/2026, Christophe : « Réalisé avec VerdierCAM » au lieu de « Fait
+    /// avec VerdierCAM ») : elle tient dans la largeur, sans déborder sur les bords (`MARGE_PHRASE`
+    /// de chaque côté), quitte à réduire son corps. Sabotage : passer `corps` à `CORPS_PHRASE` sans
+    /// appeler `corps_qui_tient` (ou vider `MARGE_PHRASE`) fait déborder la phrase, et la troisième
+    /// assertion le détecte (du blanc tout contre un bord).
+    #[test]
+    fn la_phrase_tient_dans_la_largeur() {
+        let p = polices();
+        let corps = corps_qui_tient(&p, PHRASE_CARTON, true, CORPS_PHRASE, VIGNETTE_L as f32);
+        assert!(corps > 10.0 && corps <= CORPS_PHRASE, "{corps}");
+        let avance = p.de(true).avance(PHRASE_CARTON, corps);
+        assert!(avance <= VIGNETTE_L as f32 - 2.0 * MARGE_PHRASE + 1e-3, "{avance}");
+        let c = carton_de_fin(&p);
+        let px = |x: u32, y: u32| c.pixel(x, y).unwrap().demultiply();
+        let bord = (0..20).chain(1260..1280).any(|x| (430..480).any(|y| px(x, y).red() > 240 && px(x, y).blue() > 240));
+        assert!(!bord, "rien de blanc tout contre un bord : la phrase ne déborde pas");
+    }
+
+    /// LE LOGO DU CARTON EST NET (11/12/2026, Christophe : « le logo […] grossi trois fois […] il est
+    /// flou »). Posé à sa taille native (180 × 180, `LOGO_CARTON`) : aucun agrandissement, donc pas de
+    /// flou d'interpolation. Sabotage : revenir à `LOGO` (60 px) scalé ×3 fait échouer la deuxième
+    /// assertion (l'image source ne ferait plus que 60 × 60).
+    #[test]
+    fn le_logo_du_carton_est_pose_a_sa_taille_native() {
+        let logo = Pixmap::decode_png(LOGO_CARTON).unwrap();
+        assert_eq!((logo.width(), logo.height()), (180, 180), "rastérisé directement à sa taille finale");
     }
 }

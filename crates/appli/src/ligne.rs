@@ -105,7 +105,10 @@ fn nombre(m: &Montage, s: Sorte) -> usize {
 fn libelle(m: &Montage, c: Choix) -> String {
     let i = c.indice;
     match c.sorte {
-        Sorte::Zoom => m.zooms.get(i).map(|z| format!("×{:.1}", z.facteur).replace('.', ",")),
+        Sorte::Zoom => m.zooms.get(i).map(|z| {
+            let f = format!("×{:.1}", z.facteur).replace('.', ",");
+            if z.actif { f } else { format!("{f} (proposé)") }
+        }),
         Sorte::Etiquette => m.etiquettes.get(i).map(|e| e.texte.clone()),
         Sorte::Clic => None,
         Sorte::Chapitre => m.chapitres.get(i).map(|c| c.titre.clone()),
@@ -360,7 +363,8 @@ impl Ligne {
                 }
                 let (xa, xb) = (xa.max(x0), xb.min(x1).max(xa.max(x0) + 2.0));
                 let choisi = prise.choix == Some(ch);
-                let proposee = sorte == Sorte::Coupe && !prise.montage.coupes[indice].active;
+                let proposee = (sorte == Sorte::Coupe && !prise.montage.coupes[indice].active)
+                    || (sorte == Sorte::Zoom && !prise.montage.zooms[indice].actif);
                 let couleur = if sorte == Sorte::Coupe && prise.montage.coupes[indice].vitesse > 1.0 { charte::ALERTE } else { piste.couleur };
                 let fond: f32 = if choisi { 0.85 } else if proposee { 0.08 } else { 0.25 };
                 let fond = if sorte == Sorte::Insertion { fond.max(0.75) } else { fond };

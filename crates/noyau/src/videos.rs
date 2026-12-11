@@ -386,12 +386,23 @@ pub fn commande_image(video: &Path, temps: f64, duree: Option<f64>) -> Vec<Strin
 //  Le montage pour YouTube : 3 s de vignette, puis la vidéo
 // ---------------------------------------------------------------------------
 
+/// LA MUSIQUE DU CARTON (11/12/2026) : un fondu à l'entrée, un à la sortie qui se termine juste
+/// avant la fin du carton, pour ne jamais mordre sur le geste suivant.
+const MUSIQUE_CARTON_FONDU_ENTREE: f64 = 0.5;
+const MUSIQUE_CARTON_FONDU_SORTIE: f64 = 0.8;
+
+/// Le filtre qui pose les fondus sur l'entrée `indice` (« Le Générique »), posée en `[am]`.
+fn fondu_musique_carton(indice: usize) -> String {
+    let debut_sortie = DUREE_CARTON - MUSIQUE_CARTON_FONDU_SORTIE;
+    format!("[{indice}:a]afade=t=in:d={MUSIQUE_CARTON_FONDU_ENTREE:?},afade=t=out:st={debut_sortie:?}:d={MUSIQUE_CARTON_FONDU_SORTIE:?}[am]")
+}
+
 /// ffmpeg qui colle 3 s de vignette (silencieuses) devant la vidéo. La vignette est agrandie à la
 /// largeur de la vidéo, posée sur un fond sombre à sa taille. Avancement sur la sortie standard
 /// (-progress), en microsecondes.
-/// La vignette 3 s en tête de la vidéo, et le carton de fin s'il y en a un (`DUREE_CARTON`, en queue). Sans carton,
-/// la commande est celle du Monteur 1.
-pub fn commande_montage(video: &Path, vignette: &Path, sortie: &Path, infos: &Infos, carton: Option<&Path>) -> Vec<String> {
+/// La vignette 3 s en tête de la vidéo, et le carton de fin s'il y en a un (`DUREE_CARTON`, « Le Générique »
+/// dessous, en queue). Sans carton, la commande est celle du Monteur 1. `carton` : l'image peinte et sa musique.
+pub fn commande_montage(video: &Path, vignette: &Path, sortie: &Path, infos: &Infos, carton: Option<(&Path, &Path)>) -> Vec<String> {
     // libx264 en 4:2:0 veut des dimensions paires : la dernière colonne et la dernière ligne
     // d'une capture impaire sont rognées, pas rééchantillonnées.
     let l = infos.largeur - infos.largeur % 2;
@@ -434,20 +445,34 @@ pub fn commande_montage(video: &Path, vignette: &Path, sortie: &Path, infos: &In
             cmd.extend([s("-i"), video.to_string_lossy().into_owned()]);
             (format!("{tete};[1:v]{pair}[v1];[v0][v1]concat=n=2:v=1:a=0[v]"), vec![s("-map"), s("[v]")])
         }
-        (true, Some(c)) => {
+        (true, Some((c, musique))) => {
             cmd.extend(silence(DUREE_VIGNETTE));
             cmd.extend([s("-i"), video.to_string_lossy().into_owned()]);
             cmd.extend(image_tenue(c, DUREE_CARTON));
-            cmd.extend(silence(DUREE_CARTON));
+            cmd.extend([s("-i"), musique.to_string_lossy().into_owned()]);
             (
-                format!("{tete};[2:v]{pair}[v1];{};[v0][1:a][v1][2:a][v2][4:a]concat=n=3:v=1:a=1[v][a]", a_la_taille(3, "v2")),
+                format!(
+                    "{tete};[2:v]{pair}[v1];{};{};[v0][1:a][v1][2:a][v2][am]concat=n=3:v=1:a=1[v][a]",
+                    a_la_taille(3, "v2"),
+                    fondu_musique_carton(4)
+                ),
                 vec![s("-map"), s("[v]"), s("-map"), s("[a]"), s("-c:a"), s("aac"), s("-b:a"), s("192k")],
             )
         }
-        (false, Some(c)) => {
+        (false, Some((c, musique))) => {
             cmd.extend([s("-i"), video.to_string_lossy().into_owned()]);
             cmd.extend(image_tenue(c, DUREE_CARTON));
-            (format!("{tete};[1:v]{pair}[v1];{};[v0][v1][v2]concat=n=3:v=1:a=0[v]", a_la_taille(2, "v2")), vec![s("-map"), s("[v]")])
+            cmd.extend(silence(DUREE_VIGNETTE));
+            cmd.extend(silence(infos.duree));
+            cmd.extend([s("-i"), musique.to_string_lossy().into_owned()]);
+            (
+                format!(
+                    "{tete};[1:v]{pair}[v1];{};{};[v0][3:a][v1][4:a][v2][am]concat=n=3:v=1:a=1[v][a]",
+                    a_la_taille(2, "v2"),
+                    fondu_musique_carton(5)
+                ),
+                vec![s("-map"), s("[v]"), s("-map"), s("[a]"), s("-c:a"), s("aac"), s("-b:a"), s("192k")],
+            )
         }
     };
     cmd.extend([s("-filter_complex"), filtre]);
@@ -459,11 +484,12 @@ pub fn commande_montage(video: &Path, vignette: &Path, sortie: &Path, infos: &In
     cmd
 }
 
-/// LE CARTON SANS VIGNETTE (06/12/2026). Le carton « Fait avec VerdierCAM » n'allait que sur la version avec
+/// LE CARTON SANS VIGNETTE (06/12/2026). Le carton « Réalisé avec VerdierCAM » n'allait que sur la version avec
 /// vignette : sans vignette écrite, il n'y en avait nulle part, case cochée ou non (Christophe : « Dans le logiciel,
 /// je l'ai coché, mais je vois rien sur le film »). ffmpeg colle ici le carton, tenu `DUREE_CARTON` et mis à la taille
-/// de la vidéo comme dans `commande_montage`, en queue de `video`, avec du silence sous lui s'il y a du son.
-pub fn commande_carton(video: &Path, carton: &Path, sortie: &Path, infos: &Infos) -> Vec<String> {
+/// de la vidéo comme dans `commande_montage`, en queue de `video`, « Le Générique » dessous (11/12/2026) : du silence
+/// sous la vidéo s'il n'avait pas de son, elle n'en avait pas besoin avant.
+pub fn commande_carton(video: &Path, carton: &Path, musique: &Path, sortie: &Path, infos: &Infos) -> Vec<String> {
     let l = infos.largeur - infos.largeur % 2;
     let h = infos.hauteur - infos.hauteur % 2;
     let ips = &infos.images_par_s;
@@ -471,19 +497,19 @@ pub fn commande_carton(video: &Path, carton: &Path, sortie: &Path, infos: &Infos
     let mut cmd: Vec<String> = vec![s("ffmpeg"), s("-v"), s("error"), s("-y"), s("-nostats"), s("-i"), video.to_string_lossy().into_owned()];
     cmd.extend([s("-loop"), s("1"), s("-framerate"), ips.clone(), s("-t"), format!("{DUREE_CARTON:?}"), s("-f"), s("image2")]);
     cmd.extend([s("-pattern_type"), s("none"), s("-i"), carton.to_string_lossy().into_owned()]);
+    cmd.extend([s("-i"), musique.to_string_lossy().into_owned()]);
     let video_paire = format!("[0:v]crop={l}:{h}:0:0,setsar=1,format=yuv420p[v0]");
     let carton_a_la_taille = format!(
         "[1:v]scale={l}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,\
          pad={l}:{h}:(ow-iw)/2:(oh-ih)/2:color={FOND_MONTAGE},format=yuv420p,setsar=1,fps={ips}[v1]"
     );
     if infos.son {
-        cmd.extend([s("-f"), s("lavfi"), s("-t"), format!("{DUREE_CARTON:?}"), s("-i"), format!("anullsrc=r={}:cl={}", infos.frequence, infos.disposition)]);
-        cmd.extend([s("-filter_complex"), format!("{video_paire};{carton_a_la_taille};[v0][0:a][v1][2:a]concat=n=2:v=1:a=1[v][a]")]);
-        cmd.extend([s("-map"), s("[v]"), s("-map"), s("[a]"), s("-c:a"), s("aac"), s("-b:a"), s("192k")]);
+        cmd.extend([s("-filter_complex"), format!("{video_paire};{carton_a_la_taille};{};[v0][0:a][v1][am]concat=n=2:v=1:a=1[v][a]", fondu_musique_carton(2))]);
     } else {
-        cmd.extend([s("-filter_complex"), format!("{video_paire};{carton_a_la_taille};[v0][v1]concat=n=2:v=1:a=0[v]")]);
-        cmd.extend([s("-map"), s("[v]")]);
+        cmd.extend([s("-f"), s("lavfi"), s("-t"), format!("{:?}", infos.duree), s("-i"), format!("anullsrc=r={}:cl={}", infos.frequence, infos.disposition)]);
+        cmd.extend([s("-filter_complex"), format!("{video_paire};{carton_a_la_taille};{};[v0][3:a][v1][am]concat=n=2:v=1:a=1[v][a]", fondu_musique_carton(2))]);
     }
+    cmd.extend([s("-map"), s("[v]"), s("-map"), s("[a]"), s("-c:a"), s("aac"), s("-b:a"), s("192k")]);
     cmd.extend(["-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-movflags", "+faststart"].map(String::from));
     cmd.push(sortie.to_string_lossy().into_owned());
     cmd

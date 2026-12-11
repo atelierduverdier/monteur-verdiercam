@@ -1,7 +1,10 @@
 //! « Préparer le montage » du noyau Rust contre celui du Monteur 1, sur la prise du 02/11/2026 à
-//! 10:06 et son journal : même calage, mêmes zooms, étiquettes, clics et temps morts ; puis les
+//! 10:06 et son journal : même calage, mêmes étiquettes, clics et temps morts ; puis les
 //! sous-titres et le .srt. Le mouvement de l'image et les silences ont été mesurés par ffmpeg sur la
 //! vraie vidéo et gardés dans `reference.json` (`outils/reference_python.py`).
+//!
+//! Les zooms ne sont plus comparés au Monteur 1 : DES ZOOMS PLUS SAGES (11/12/2026) les rend
+//! sciemment différents (`verifier_zooms_sages` vérifie les nouvelles règles à la place).
 
 use std::path::{Path, PathBuf};
 
@@ -100,13 +103,58 @@ fn preparer(nom: &str, p: &Value) {
     m.coupes.retain(|c| c.origine != "temps mort");
     m.coupes.extend(nouvelles);
     m.trier();
-    verifier(m.en_valeur(), &p["montage"], &format!("{nom} montage préparé"));
+    // DES ZOOMS PLUS SAGES (11/12/2026, Christophe : « ça me donne le tournis ») : les zooms ne
+    // sont plus les mêmes que ceux du Monteur 1, puisque c'est justement la règle qui change ; on ne
+    // compare donc plus que le reste (calage, étiquettes, clics, coupes…). Le champ « journal » (un
+    // chemin absolu) dépend d'où le dépôt est cloné, ou d'un chantier à part : pas comparé non plus.
+    // LES ÉTIQUETTES, UNE À LA FOIS (11/12/2026) : le menu et l'article cliqué se fusionnent
+    // (« Machine › Réglages de la machine »), ce que le Monteur 1 ne connaît pas ; sa vérification
+    // propre, avec sabotage, est dans `analyse.rs` (`le_menu_et_l_article_se_fusionnent`,
+    // `pas_de_fenetre_en_double_d_un_reglage_recent`).
+    let mut obtenu = m.en_valeur();
+    let mut attendu = p["montage"].clone();
+    for v in [&mut obtenu, &mut attendu] {
+        if let Value::Object(o) = v {
+            o.remove("zooms");
+            o.remove("journal");
+            o.remove("etiquettes");
+        }
+    }
+    verifier(obtenu, &attendu, &format!("{nom} montage préparé"));
+    verifier_zooms_sages(&m, nom);
 
     verifier(temps_morts::temps_morts(&silences, None, Some(&mouvement)), &p["sans_journal"], &format!("{nom} temps morts sans journal"));
 
     let mut sans = depart.clone();
     analyse::analyser_journal(&j, &mut sans, &video, None);
-    verifier(sans.en_valeur(), &p["sans_mouvement"], &format!("{nom} gestes sans mouvement"));
+    let mut obtenu = sans.en_valeur();
+    let mut attendu = p["sans_mouvement"].clone();
+    for v in [&mut obtenu, &mut attendu] {
+        if let Value::Object(o) = v {
+            o.remove("zooms");
+            o.remove("journal");
+            o.remove("etiquettes");
+        }
+    }
+    verifier(obtenu, &attendu, &format!("{nom} gestes sans mouvement"));
+    verifier_zooms_sages(&sans, nom);
+}
+
+/// DES ZOOMS PLUS SAGES (11/12/2026) : aucun zoom proposé ne dure moins de `DUREE_ZOOM_MIN`, deux
+/// zooms voisins (sur la même cible, ou pas) laissent au moins `REPOS_ZOOM_MIN` de repos entre eux
+/// (sinon ils auraient dû se fondre ou l'un effacer l'autre, dans `assagir_zooms`), et aucun ne
+/// grossit plus que `FACTEUR_PROPOSE_MAX`.
+fn verifier_zooms_sages(m: &Montage, nom: &str) {
+    let zooms: Vec<&noyau::montage::Zoom> = m.zooms.iter().filter(|z| z.origine == "journal").collect();
+    for (i, z) in zooms.iter().enumerate() {
+        let duree = z.fin - z.debut;
+        assert!(duree >= analyse::DUREE_ZOOM_MIN - 1e-6, "{nom} zoom {i} ({:?}) trop court : {duree} s", z.libelle);
+        assert!(z.facteur <= analyse::FACTEUR_PROPOSE_MAX + 1e-9, "{nom} zoom {i} ({:?}) trop fort : ×{}", z.libelle, z.facteur);
+        if i > 0 {
+            let repos = z.debut - zooms[i - 1].fin;
+            assert!(repos >= analyse::REPOS_ZOOM_MIN - 1e-6, "{nom} zooms {} et {i} ({:?}) trop proches : {repos} s", i - 1, z.libelle);
+        }
+    }
 }
 
 #[test]

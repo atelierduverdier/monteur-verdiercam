@@ -78,9 +78,30 @@ fn apparition(mouvement: &[f64], a: f64, b: f64) -> bool {
     })
 }
 
+/// Où regarder quand aucun zoom ne couvre l'instant (11/12/2026 : sans ce repli, le cadrage retombait
+/// toujours au milieu, une bande fixe pendant tout le réel, souvent ni le panneau de gauche ni l'action) :
+/// la moyenne des clics de l'extrait, pondérée par leur nombre ; à défaut, la souris notée pendant la prise
+/// (`souris`, `(t, x, y)` en fractions, vide si le journal n'a pas pu être relu) ; le milieu en dernier
+/// recours seulement.
+fn centre_repli(m: &Montage, a: f64, b: f64, souris: &[(f64, f64, f64)]) -> f64 {
+    let clics: Vec<f64> = m.clics.iter().filter(|c| a <= c.t && c.t <= b).map(|c| c.x).collect();
+    if !clics.is_empty() {
+        return (clics.iter().sum::<f64>() / clics.len() as f64).clamp(0.0, 1.0);
+    }
+    let souris: Vec<f64> = souris.iter().filter(|&&(t, _, _)| a <= t && t <= b).map(|&(_, x, _)| x).collect();
+    if !souris.is_empty() {
+        return (souris.iter().sum::<f64>() / souris.len() as f64).clamp(0.0, 1.0);
+    }
+    0.5
+}
+
 /// Où est l'action dans l'image peinte, en fraction de sa largeur : chaque zoom de l'extrait compte pour sa durée, à
-/// l'endroit où le rendu peint son centre ; le reste du temps compte au centre.
-fn centre_action(m: &Montage, a: f64, b: f64) -> f64 {
+/// l'endroit où le rendu peint son centre — qu'il soit montré (`montrer_zooms`) ou appliqué (`z.actif`) ou non : ni
+/// l'un ni l'autre ne change où était l'action pendant la prise, seulement si le zoom se voit ou s'applique à
+/// l'image ; un zoom éteint d'office dit donc toujours aussi bien où regarder. (Pour la NOTE de l'extrait, en
+/// revanche, voir `proposer_avec_souris` : seuls les zooms actifs y comptent.) Le reste du temps suit les clics,
+/// puis la souris, le milieu en dernier recours (`centre_repli`).
+fn centre_action(m: &Montage, a: f64, b: f64, souris: &[(f64, f64, f64)]) -> f64 {
     let (l, h) = (m.largeur.max(1) as f64, m.hauteur.max(1) as f64);
     let (mut somme, mut poids) = (0.0, 0.0);
     for z in &m.zooms {
@@ -98,12 +119,19 @@ fn centre_action(m: &Montage, a: f64, b: f64) -> f64 {
         poids += d;
     }
     let reste = (b - a - poids).max(0.0);
-    if poids + reste <= 0.0 { 0.5 } else { (somme + 0.5 * reste) / (poids + reste) }
+    if poids + reste <= 0.0 { 0.5 } else { (somme + centre_repli(m, a, b, souris) * reste) / (poids + reste) }
 }
 
 /// Les extraits proposés, les mieux notés d'abord. `mouvement` : le mouvement de l'image, 10 mesures par seconde
 /// (vide : pas d'apparition comptée). Sans sous-titres, rien : on ne sait pas où commencent les phrases.
 pub fn proposer(m: &Montage, mouvement: &[f64]) -> Vec<Extrait> {
+    proposer_avec_souris(m, mouvement, &[])
+}
+
+/// Comme `proposer`, avec en plus la trajectoire de la souris pendant la prise (`(t, x, y)` en
+/// fractions, `analyse::lire_gestes(…).souris`) : elle recadre les passages sans zoom et sans clic,
+/// à défaut du milieu.
+pub fn proposer_avec_souris(m: &Montage, mouvement: &[f64], souris: &[(f64, f64, f64)]) -> Vec<Extrait> {
     let mut st: Vec<&crate::montage::SousTitre> = m.sous_titres.iter().filter(|s| !s.texte.trim().is_empty()).collect();
     st.sort_by(|a, b| a.debut.total_cmp(&b.debut));
     let mut candidats = Vec::new();
@@ -123,7 +151,10 @@ pub fn proposer(m: &Montage, mouvement: &[f64]) -> Vec<Extrait> {
             let phrases = &st[i..=j];
             let mut note: f64 = phrases.iter().map(|s| note_phrase(&s.texte)).sum();
             note += 0.2 * m.clics.iter().filter(|c| a <= c.t && c.t <= b).count().min(10) as f64;
-            note += m.zooms.iter().filter(|z| z.debut < b && a < z.fin).count().min(3) as f64;
+            // Point 4 (relecture du 11/12/2026) : un zoom éteint d'office (`!z.actif`) ne compte pas pour la note,
+            // sinon un passage gagnerait d'un zoom que personne ne verra. Pour le cadrage, lui, `centre_action`
+            // garde tous les zooms proposés, actifs ou non (voir son commentaire).
+            note += m.zooms.iter().filter(|z| z.actif && z.debut < b && a < z.fin).count().min(3) as f64;
             if apparition(mouvement, a, b) {
                 note += 3.0;
             }
@@ -137,7 +168,7 @@ pub fn proposer(m: &Montage, mouvement: &[f64]) -> Vec<Extrait> {
                 })
                 .1
                 .to_string();
-            candidats.push(Extrait { debut: a, fin: b, note, accroche, centre: centre_action(m, a, b) });
+            candidats.push(Extrait { debut: a, fin: b, note, accroche, centre: centre_action(m, a, b, souris) });
         }
     }
     candidats.sort_by(|x, y| y.note.total_cmp(&x.note).then(x.debut.total_cmp(&y.debut)));
@@ -280,6 +311,80 @@ mod tests {
     #[test]
     fn sans_sous_titres_rien() {
         assert!(proposer(&Montage { duree: 120.0, ..Default::default() }, &[]).is_empty());
+    }
+
+    /// Point 4 (relecture du 11/12/2026) : un zoom éteint d'office ne doit pas gonfler la note d'un passage, sinon
+    /// un zoom que personne ne voit ferait gagner un extrait sur un autre. Sabotage : retirer `z.actif &&` du filtre
+    /// de la note (dans `proposer_avec_souris`) fait échouer cette assertion (les deux notes redeviendraient égales).
+    #[test]
+    fn un_zoom_eteint_ne_compte_pas_pour_la_note() {
+        let avec_actif = prise();
+        let mut sans_actif = prise();
+        sans_actif.zooms[0].actif = false;
+        let note = |m: &Montage| proposer(m, &[]).into_iter().find(|e| e.debut <= 126.0 && 126.0 <= e.fin).map(|e| e.note);
+        assert!(note(&avec_actif) > note(&sans_actif), "{:?} {:?}", note(&avec_actif), note(&sans_actif));
+    }
+
+    // -----------------------------------------------------------------------
+    //  LE RECADRAGE SUIT L'ACTION, PAS SEULEMENT LES ZOOMS (11/12/2026 : sans clic ni zoom, le
+    //  cadrage retombait au milieu, une bande fixe pendant tout le réel)
+    // -----------------------------------------------------------------------
+
+    fn montage_simple(duree: f64) -> Montage {
+        Montage { duree, largeur: 1920, hauteur: 1080, ..Default::default() }
+    }
+
+    /// Un zoom caché (`montrer_zooms` décoché) compte toujours pour le cadrage : seul son dessin
+    /// disparaît, pas sa position. Sabotage : faire retomber `centre_action` à `z.cx` seulement
+    /// quand `montrer_zooms` est vrai (jamais sinon) ferait échouer cette assertion.
+    #[test]
+    fn un_zoom_cache_compte_toujours_pour_le_cadrage() {
+        let mut m = montage_simple(30.0);
+        m.reglages.montrer_zooms = false;
+        let mut z = Zoom::nouveau(2.0, 8.0);
+        z.cx = 0.9;
+        m.zooms.push(z);
+        let centre = centre_action(&m, 0.0, 10.0, &[]);
+        assert!(centre > 0.5, "le zoom compte même caché : {centre}");
+    }
+
+    /// SANS ZOOM, LE CADRE SUIT LES CLICS DE L'EXTRAIT, PAS LE MILIEU. Sabotage : remettre `0.5 *
+    /// reste` dans `centre_action` (au lieu de `centre_repli(…) * reste`) fait échouer cette
+    /// assertion (le centre resterait collé à 0,5 malgré des clics à droite).
+    #[test]
+    fn extrait_sans_zoom_avec_des_clics_a_droite_cadre_a_droite() {
+        let mut m = montage_simple(30.0);
+        for k in 0..4 {
+            m.clics.push(Clic { t: 2.0 + k as f64, x: 0.9, y: 0.5, bouton: "gauche".into(), autres: Default::default() });
+        }
+        let centre = centre_action(&m, 0.0, 10.0, &[]);
+        assert!(centre > 0.5, "les clics sont à droite : {centre}");
+    }
+
+    /// NI ZOOM NI CLIC : LA SOURIS NOTÉE PENDANT LA PRISE PREND LE RELAIS.
+    #[test]
+    fn sans_zoom_ni_clic_le_cadre_suit_la_souris() {
+        let m = montage_simple(30.0);
+        let souris: Vec<(f64, f64, f64)> = (0..5).map(|k| (2.0 + k as f64, 0.85, 0.5)).collect();
+        let centre = centre_action(&m, 0.0, 10.0, &souris);
+        assert!(centre > 0.5, "la souris est à droite : {centre}");
+    }
+
+    /// RIEN DU TOUT : LE MILIEU, EN DERNIER RECOURS SEULEMENT.
+    #[test]
+    fn sans_rien_le_cadre_reste_au_milieu() {
+        assert_eq!(centre_action(&montage_simple(30.0), 0.0, 10.0, &[]), 0.5);
+    }
+
+    /// Un clic de l'extrait l'emporte sur la souris, même si elle est plus nombreuse : les clics
+    /// disent mieux où est l'action qu'un simple passage de la souris.
+    #[test]
+    fn un_clic_l_emporte_sur_la_souris() {
+        let mut m = montage_simple(30.0);
+        m.clics.push(Clic { t: 5.0, x: 0.9, y: 0.5, bouton: "gauche".into(), autres: Default::default() });
+        let souris: Vec<(f64, f64, f64)> = (0..5).map(|k| (2.0 + k as f64, 0.1, 0.5)).collect();
+        let centre = centre_action(&m, 0.0, 10.0, &souris);
+        assert!(centre > 0.5, "le clic (à droite) l'emporte sur la souris (à gauche) : {centre}");
     }
 
     #[test]

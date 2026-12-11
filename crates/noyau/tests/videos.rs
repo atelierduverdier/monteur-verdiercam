@@ -111,16 +111,29 @@ fn ffprobe_et_montage_comme_le_monteur1() {
             None,
         );
         assert_eq!(json(cmd), attendu["montage"], "montage {nom}");
-        // Avec le carton : trois morceaux, le carton en queue, du silence sous lui s'il y a du son.
-        let avec = videos::commande_montage(Path::new("/v/x.mp4"), Path::new("/t/v.png"), Path::new("/v/s.mp4"), &infos, Some(Path::new("/t/carton.png"))).join(" ");
+        // Avec le carton : trois morceaux, « Le Générique » dessous (11/12/2026), avec ses fondus, même
+        // quand la prise elle-même est muette (le carton a toujours du son).
+        let avec = videos::commande_montage(
+            Path::new("/v/x.mp4"),
+            Path::new("/t/v.png"),
+            Path::new("/v/s.mp4"),
+            &infos,
+            Some((Path::new("/t/carton.png"), Path::new("/t/musique.mp3"))),
+        )
+        .join(" ");
         assert!(avec.contains("concat=n=3"), "{avec}");
-        assert!(avec.contains("-t 2.0 -f image2 -pattern_type none -i /t/carton.png"), "{avec}");
-        assert_eq!(avec.contains("[v2][4:a]"), infos.son, "{avec}");
+        assert!(avec.contains("-t 8.6 -f image2 -pattern_type none -i /t/carton.png"), "{avec}");
+        assert!(avec.contains("-i /t/musique.mp3"), "{avec}");
+        assert!(avec.contains("afade=t=in:d=0.5") && avec.contains("afade=t=out:st=7.8:d=0.8"), "{avec}");
+        assert!(avec.contains("-map [a] -c:a aac"), "le carton garde du son même sans celui de la prise : {avec}");
         // Sans vignette : la prise puis le carton, rien en tête.
-        let carton = videos::commande_carton(Path::new("/v/x.mp4"), Path::new("/t/carton.png"), Path::new("/v/s.mp4"), &infos).join(" ");
+        let carton = videos::commande_carton(Path::new("/v/x.mp4"), Path::new("/t/carton.png"), Path::new("/t/musique.mp3"), Path::new("/v/s.mp4"), &infos).join(" ");
         assert!(carton.contains("concat=n=2") && !carton.contains("vignette"), "{carton}");
-        assert!(carton.contains("-i /v/x.mp4 -loop 1") && carton.contains("-t 2.0 -f image2 -pattern_type none -i /t/carton.png"), "{carton}");
-        assert_eq!(carton.contains("[v0][0:a][v1][2:a]"), infos.son, "{carton}");
+        assert!(carton.contains("-i /v/x.mp4") && carton.contains("-t 8.6 -f image2 -pattern_type none -i /t/carton.png"), "{carton}");
+        assert!(carton.contains("-i /t/musique.mp3") && carton.contains("afade=t=in"), "{carton}");
+        // Le son de la prise sous elle-même quand elle en a, du silence sinon ; « Le Générique » (fondu) sous le carton, toujours.
+        assert_eq!(carton.contains("[v0][0:a][v1][am]"), infos.son, "{carton}");
+        assert_eq!(carton.contains("[v0][3:a][v1][am]"), !infos.son, "{carton}");
         assert!(carton.ends_with("/v/s.mp4"), "{carton}");
         let av: Vec<_> = ["out_time_us=1500000", "out_time_us=999999999999", "frame=12", " out_time_us=42"]
             .iter()

@@ -46,11 +46,18 @@ pub struct Suivi {
     pub encodeur: Mutex<Encodeur>,
     /// L'encodeur de la carte a échoué : le rendu a été refait avec x264.
     pub repli: AtomicBool,
+    /// UN ARRÊT VRAIMENT DEMANDÉ (11/12/2026 : « Arrêter le rendu » sur un réel ne l'arrêtait pas — il
+    /// repartait tout seul avec x264). `arret` sert aussi en interne (l'encodeur qui refuse une image le
+    /// lève lui-même, pour dérouler proprement) et est remis à faux pour relancer un rendu avec un autre
+    /// encodeur ; ce drapeau-ci ne dit qu'une chose, posée par le bouton ou la fermeture, et n'est JAMAIS
+    /// remis à faux par le rendu lui-même : `rendre` le lit pour ne jamais effacer une vraie demande
+    /// d'arrêt au profit d'une reprise.
+    pub arret_utilisateur: AtomicBool,
 }
 
 impl Suivi {
     fn fin_de_lecture(&self) -> bool {
-        self.arret.load(Ordering::Relaxed) || self.assez.load(Ordering::Relaxed)
+        self.arret.load(Ordering::Relaxed) || self.arret_utilisateur.load(Ordering::Relaxed) || self.assez.load(Ordering::Relaxed)
     }
 
     pub fn fraction(&self) -> f64 {
@@ -738,15 +745,32 @@ impl Echec {
 }
 
 /// Le rendu, avec l'encodeur de `suivi`. Si c'est celui de la carte et qu'il échoue, le rendu est refait avec x264
-/// (`suivi.repli` le dit) : la vidéo n'est jamais perdue pour un pilote capricieux.
+/// (`suivi.repli` le dit) — SAUF arrêt vraiment demandé (`arret_utilisateur`) : l'honorer plutôt que d'effacer la
+/// demande pour tout refaire (11/12/2026 : « Arrêter le rendu » sur un réel ne l'arrêtait pas, faute de ce garde).
+/// `arret` (interne) est aussi levé quand l'encodeur refuse une image : sans ce garde sur `arret_utilisateur`, un
+/// pilote qui échoue juste après un clic sur « Arrêter le rendu » relançait tout le rendu, ignorant le clic.
+/// Retenir x264 sur le disque pour les rendus suivants (`noyau::encodeur::retenir_x264`) reste à l'appelant, qui ne
+/// doit le faire QUE pour un rendu sans filtre d'image : un réel (`pre.image.is_some()`) marque seulement
+/// `VAAPI_AVEC_FILTRE_ECHOUE`, pour la séance, afin de ne pas priver les rendus normaux de la carte à cause d'un
+/// filtre qui, lui, ne lui convient pas.
 pub fn rendre(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, sortie: &Path, suivi: &Suivi) -> Result<(), Erreur> {
     let enc = suivi.encodeur.lock().map(|e| *e).unwrap_or_default();
     match rendre_avec(video, montage, voix, pre, sortie, suivi, enc) {
-        // Un arrêt demandé laisse l'encodeur finir sans erreur : un encodeur en échec a donc vraiment échoué (c'est lui
-        // qui a levé `arret`, en refusant les images).
-        Err(Echec::Encodeur(e)) if enc.materiel() => {
+        Err(Echec::Encodeur(e)) if enc.materiel() && suivi.arret_utilisateur.load(Ordering::Relaxed) => {
+            eprintln!("{} a échoué ({}) mais l'arrêt était déjà demandé : pas de reprise", enc.nom(), e.0);
+            Err(Erreur("Rendu arrêté.".into()))
+        }
+        Err(Echec::Encodeur(e)) if enc.materiel() && !suivi.arret_utilisateur.load(Ordering::Relaxed) => {
             eprintln!("{} a échoué ({}) : le rendu repart avec x264", enc.nom(), e.0);
             suivi.repli.store(true, Ordering::Relaxed);
+            // RETENU POUR LA SÉANCE SEULEMENT QUAND UN FILTRE D'IMAGE EST EN JEU (11/12/2026, le recadrage
+            // d'un réel) : h264_vaapi y échoue systématiquement ; on ne l'écrit pas sur le disque
+            // (`noyau::encodeur::retenir_x264`, fait par l'appelant pour un rendu SANS filtre, qui lui marche),
+            // pour ne pas priver un rendu sans filtre de la carte la prochaine fois. Cette séance n'essaiera
+            // plus la carte pour un réel.
+            if pre.image.is_some() {
+                noyau::encodeur::VAAPI_AVEC_FILTRE_ECHOUE.store(true, Ordering::Relaxed);
+            }
             suivi.arret.store(false, Ordering::Relaxed);
             if let Ok(mut m) = suivi.encodeur.lock() {
                 *m = Encodeur::X264;
@@ -925,23 +949,29 @@ pub fn monter(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, su
     }
     ecrire_srt(&noyau::chemin_dans_le_projet(video, &noyau::prereglages::srt_a_part(pre)), montage, 0.0, &mut compte)?;
     let png = noyau::chemin_derive(video, noyau::SUFFIXE_PNG);
-    // Le carton « Fait avec VerdierCAM », peint pour l'occasion et effacé après.
-    let carton = montage.reglages.carton_fin.then(|| noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_CARTON));
-    if let Some(c) = &carton {
+    // Le carton « Réalisé avec VerdierCAM », peint pour l'occasion, et « Le Générique » copié à côté
+    // (11/12/2026) ; les deux effacés après.
+    let carton = montage.reglages.carton_fin.then(|| {
+        (noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_CARTON), noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_MUSIQUE_CARTON))
+    });
+    if let Some((c, m)) = &carton {
         composeur::vignette::carton_de_fin(&Polices::charger()).save_png(c).map_err(|e| Erreur(format!("Carton de fin non peint : {e}")))?;
+        std::fs::write(m, composeur::vignette::MUSIQUE_CARTON).map_err(|e| Erreur(format!("Musique du carton non écrite : {e}")))?;
     }
+    let fichiers_carton: Vec<&Path> = carton.iter().flat_map(|(c, m)| [c.as_path(), m.as_path()]).collect();
     if !png.exists() {
         // Sans vignette, le carton coché va en queue du rendu lui-même (06/12/2026) : il n'était nulle part.
-        let Some(c) = &carton else {
+        let Some((c, m)) = &carton else {
             compte.push_str(". Pas de vignette écrite : pas de version avec vignette");
             return Ok(compte + ".");
         };
         suivi.carton.store(true, Ordering::Relaxed);
         let infos = sonder(&rendu).inspect_err(|_| {
             let _ = std::fs::remove_file(c);
+            let _ = std::fs::remove_file(m);
         })?;
         let partiel = videos::chemin_partiel(&rendu);
-        coller(&videos::commande_carton(&rendu, c, &partiel, &infos), &partiel, &rendu, carton.as_deref(), suivi, "Carton de fin non collé")?;
+        coller(&videos::commande_carton(&rendu, c, m, &partiel, &infos), &partiel, &rendu, &fichiers_carton, suivi, "Carton de fin non collé")?;
         compte = format!("Rendu : {} ({:.0} Mo), carton de fin en queue", nom(&rendu), taille_mo(&rendu));
         compte.push_str(". Pas de vignette écrite : pas de version avec vignette");
         return Ok(compte + ".");
@@ -950,39 +980,40 @@ pub fn monter(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, su
     let montee = noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_MONTEE);
     let partiel = videos::chemin_partiel(&montee);
     let infos = sonder(&rendu).inspect_err(|_| {
-        if let Some(c) = &carton {
-            let _ = std::fs::remove_file(c);
+        for f in &fichiers_carton {
+            let _ = std::fs::remove_file(f);
         }
     })?;
-    let commande = videos::commande_montage(&rendu, &png, &partiel, &infos, carton.as_deref());
-    coller(&commande, &partiel, &montee, carton.as_deref(), suivi, "Vignette non collée")?;
+    let carton_musique = carton.as_ref().map(|(c, m)| (c.as_path(), m.as_path()));
+    let commande = videos::commande_montage(&rendu, &png, &partiel, &infos, carton_musique);
+    coller(&commande, &partiel, &montee, &fichiers_carton, suivi, "Vignette non collée")?;
     ecrire_srt(&noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_SRT), montage, noyau::DUREE_VIGNETTE, &mut compte)?;
     compte.push_str(&format!(" ; {} ({:.0} Mo)", nom(&montee), taille_mo(&montee)));
     Ok(compte + ".")
 }
 
-/// ffmpeg qui colle la vignette ou le carton : `partiel` devient `cible` s'il réussit. L'arrêt demandé le tue ; le
-/// carton peint pour l'occasion est effacé dans tous les cas.
-fn coller(commande: &[String], partiel: &Path, cible: &Path, carton: Option<&Path>, suivi: &Suivi, echec: &str) -> Result<(), Erreur> {
-    let efface_carton = || {
-        if let Some(c) = carton {
-            let _ = std::fs::remove_file(c);
+/// ffmpeg qui colle la vignette ou le carton : `partiel` devient `cible` s'il réussit. L'arrêt demandé le tue ; les
+/// fichiers peints ou copiés pour l'occasion (`fichiers_temp` : le carton, sa musique) sont effacés dans tous les cas.
+fn coller(commande: &[String], partiel: &Path, cible: &Path, fichiers_temp: &[&Path], suivi: &Suivi, echec: &str) -> Result<(), Erreur> {
+    let efface_temp = || {
+        for f in fichiers_temp {
+            let _ = std::fs::remove_file(f);
         }
     };
-    let mut encodeur = lancer(commande, true).inspect_err(|_| efface_carton())?;
+    let mut encodeur = lancer(commande, true).inspect_err(|_| efface_temp())?;
     drop(encodeur.stdin.take());
     while encodeur.try_wait().map_err(|e| Erreur(e.to_string()))?.is_none() {
         if suivi.arret.load(Ordering::Relaxed) {
             let _ = encodeur.kill();
             let _ = encodeur.wait();
             let _ = std::fs::remove_file(partiel);
-            efface_carton();
+            efface_temp();
             return Err(Erreur("Rendu arrêté.".into()));
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let fin = encodeur.wait_with_output().map_err(|e| Erreur(e.to_string()));
-    efface_carton();
+    efface_temp();
     let fin = fin?;
     if !fin.status.success() {
         let _ = std::fs::remove_file(partiel);
@@ -1075,6 +1106,31 @@ mod tests_volume {
         assert_eq!(*suivi.encodeur.lock().unwrap(), Encodeur::X264);
         let infos = infos.unwrap();
         assert!((infos.duree - 2.0).abs() < 0.2 && infos.son, "{infos:?}");
+    }
+
+    /// UN ARRÊT VRAIMENT DEMANDÉ N'EST JAMAIS EFFACÉ PAR UNE REPRISE (point 5, relecture du
+    /// 11/12/2026) : le même échec matériel que ci-dessus (VAAPI sur un périphérique qui n'existe
+    /// pas), mais avec un arrêt déjà demandé par Christophe — le rendu ne doit pas repartir avec
+    /// x264, il doit dire « Rendu arrêté. » et ne rien écrire. Sabotage : ignorer
+    /// `arret_utilisateur` dans `rendre` fait échouer la première assertion (le rendu réussirait
+    /// quand même, repris avec x264).
+    #[test]
+    fn un_arret_deja_demande_empeche_la_reprise_apres_un_echec_materiel() {
+        let d = std::env::temp_dir().join(format!("arret-sans-reprise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (v, s) = (petite_prise(&d), d.join("sortie.mp4"));
+        // SAFETY : seul ce contrôle lit MONTEUR2_VAAPI (les autres rendent avec x264).
+        unsafe { std::env::set_var("MONTEUR2_VAAPI", "/nexiste/pas") };
+        let m = Montage { duree: 2.0, largeur: 256, hauteur: 160, ..Montage::default() };
+        let suivi = Suivi { encodeur: Mutex::new(Encodeur::Vaapi), ..Suivi::default() };
+        suivi.arret_utilisateur.store(true, Ordering::Relaxed);
+        let r = rendre(&v, &m, &Voix::aucune(), &noyau::prereglages::PREREGLAGES[0], &s, &suivi);
+        let ecrite = s.exists();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(r.unwrap_err().0, "Rendu arrêté.", "l'arrêt déjà demandé, pas de reprise avec x264");
+        assert!(!suivi.repli.load(Ordering::Relaxed), "aucun repli : on n'a pas retenté");
+        assert!(!ecrite, "rien n'est écrit sans reprise");
     }
 
     /// Le niveau efficace (dB) du son de `f` entre `a` et `b`, filtré autour de `hz`.
@@ -1233,8 +1289,9 @@ mod tests_volume {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// Sans vignette écrite, le carton coché va en queue du montage YouTube : 2 s de plus, sur le fond du montage,
-    /// son compris, et son image de travail effacée. Décoché, le rendu reste tel quel.
+    /// Sans vignette écrite, le carton coché va en queue du montage YouTube : `DUREE_CARTON` de plus (le temps du
+    /// « Générique »), sur le fond du montage, son compris même pour une prise muette, et ses fichiers de travail
+    /// (image, musique) effacés. Décoché, le rendu reste tel quel.
     #[test]
     fn carton_sans_vignette() {
         let d = std::env::temp_dir().join(format!("carton-{}", std::process::id()));
@@ -1254,9 +1311,10 @@ mod tests_volume {
         assert!(compte.contains("carton de fin en queue"), "{compte}");
         let rendu = noyau::chemin_derive(&v, pre.suffixe);
         let infos = sonder(&rendu).unwrap();
-        assert!((infos.duree - 4.0).abs() < 0.1, "durée {}", infos.duree);
+        assert!((infos.duree - (2.0 + noyau::DUREE_CARTON)).abs() < 0.1, "durée {}", infos.duree);
         assert!(infos.son);
         assert!(!noyau::chemin_derive(&v, noyau::SUFFIXE_CARTON).exists(), "image du carton restée");
+        assert!(!noyau::chemin_derive(&v, noyau::SUFFIXE_MUSIQUE_CARTON).exists(), "musique du carton restée");
         assert!(!noyau::chemin_derive(&v, noyau::SUFFIXE_MONTEE).exists(), "version avec vignette sans vignette");
         // L'image à 3 s : le fond sombre du carton, plus la prise rouge.
         let o = Command::new("ffmpeg").args(["-v", "error", "-ss", "3.0", "-i"]).arg(&rendu).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap();
@@ -1267,6 +1325,44 @@ mod tests_volume {
         let compte = monter(&v, &sans, &Voix::aucune(), pre, &Suivi::default()).unwrap();
         assert!(!compte.contains("carton"), "{compte}");
         assert!((sonder(&rendu).unwrap().duree - 2.0).abs() < 0.1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// LA MUSIQUE DU CARTON SOUS UNE PRISE MUETTE (11/12/2026, Christophe : « Oui, pour la musique de
+    /// générique, elle est chouette »). Une prise sans le moindre son gagne quand même du son, rien que
+    /// pour le carton : avant ce correctif, `infos.son` valait faux et le rendu n'en gagnait jamais.
+    /// Sabotage : dans `commande_carton`, remettre `anullsrc` à la place de `musique` sous le carton (ou
+    /// retirer la branche `else` qui ajoute `anullsrc` sous la prise) fait échouer `infos.son` ou le
+    /// niveau mesuré sur le carton.
+    #[test]
+    fn carton_sur_prise_muette() {
+        let d = std::env::temp_dir().join(format!("carton-muet-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let v = d.join("prise.mp4");
+        let fait = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=128x72:r=30:d=2"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-an"])
+            .arg(&v)
+            .status()
+            .unwrap();
+        assert!(fait.success());
+        let m = Montage { duree: 2.0, largeur: 128, hauteur: 72, ..Montage::default() };
+        let pre = &noyau::prereglages::PREREGLAGES[0];
+        let compte = monter(&v, &m, &Voix::aucune(), pre, &Suivi::default()).unwrap();
+        assert!(compte.contains("carton de fin en queue"), "{compte}");
+        let rendu = noyau::chemin_derive(&v, pre.suffixe);
+        let infos = sonder(&rendu).unwrap();
+        assert!(infos.son, "muette avant, elle gagne le son du carton");
+        // Un peu de niveau sous le carton (2 s en avant, loin du fondu d'entrée) : ce n'est pas du silence.
+        let o = Command::new("ffmpeg")
+            .args(["-hide_banner", "-ss", "4.0", "-i"])
+            .arg(&rendu)
+            .args(["-t", "1.0", "-af", "volumedetect", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let t = String::from_utf8_lossy(&o.stderr).into_owned();
+        let niveau: f64 = t.lines().find(|l| l.contains("mean_volume")).unwrap_or_else(|| panic!("{t}")).split(':').nth(1).unwrap().trim().trim_end_matches(" dB").parse().unwrap();
+        assert!(niveau > -90.0, "du son sous le carton, pas du silence : {niveau} dB");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1381,5 +1477,21 @@ mod tests_volume {
         assert_eq!(filtre_depuis_mesure(&bloc("-inf"), &v), None);
         assert_eq!(filtre_depuis_mesure(&bloc("-70.00"), &v), None);
         assert_eq!(filtre_depuis_mesure("rien", &v), None);
+    }
+}
+
+#[cfg(test)]
+mod tests_arret {
+    use super::*;
+
+    /// `fin_de_lecture` s'arrête aussi sur une vraie demande d'arrêt, séparée de `arret` (qui sert en
+    /// interne et se remet à faux). Sabotage : ne tester que `arret` dans `fin_de_lecture` fait échouer
+    /// cette assertion.
+    #[test]
+    fn arret_utilisateur_arrete_la_lecture() {
+        let suivi = Suivi::default();
+        assert!(!suivi.fin_de_lecture());
+        suivi.arret_utilisateur.store(true, Ordering::Relaxed);
+        assert!(suivi.fin_de_lecture(), "une vraie demande d'arrêt doit arrêter la lecture");
     }
 }
