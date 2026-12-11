@@ -78,10 +78,10 @@ fn apparition(mouvement: &[f64], a: f64, b: f64) -> bool {
     })
 }
 
-/// Où regarder quand aucun zoom ne couvre l'instant (11/12/2026, Christophe : « ça garde une bande
-/// fixe au milieu, souvent ni le panneau de gauche ni l'action ») : la moyenne des clics de
-/// l'extrait, pondérée par leur nombre ; à défaut, la souris notée pendant la prise (`souris`,
-/// `(t, x, y)` en fractions, vide si le journal n'a pas pu être relu) ; le milieu en dernier
+/// Où regarder quand aucun zoom ne couvre l'instant (11/12/2026 : sans ce repli, le cadrage retombait
+/// toujours au milieu, une bande fixe pendant tout le réel, souvent ni le panneau de gauche ni l'action) :
+/// la moyenne des clics de l'extrait, pondérée par leur nombre ; à défaut, la souris notée pendant la prise
+/// (`souris`, `(t, x, y)` en fractions, vide si le journal n'a pas pu être relu) ; le milieu en dernier
 /// recours seulement.
 fn centre_repli(m: &Montage, a: f64, b: f64, souris: &[(f64, f64, f64)]) -> f64 {
     let clics: Vec<f64> = m.clics.iter().filter(|c| a <= c.t && c.t <= b).map(|c| c.x).collect();
@@ -96,8 +96,11 @@ fn centre_repli(m: &Montage, a: f64, b: f64, souris: &[(f64, f64, f64)]) -> f64 
 }
 
 /// Où est l'action dans l'image peinte, en fraction de sa largeur : chaque zoom de l'extrait compte pour sa durée, à
-/// l'endroit où le rendu peint son centre (qu'il soit montré ou non : `montrer_zooms` ne cache que son dessin, pas
-/// sa position) ; le reste du temps suit les clics, puis la souris, le milieu en dernier recours (`centre_repli`).
+/// l'endroit où le rendu peint son centre — qu'il soit montré (`montrer_zooms`) ou appliqué (`z.actif`) ou non : ni
+/// l'un ni l'autre ne change où était l'action pendant la prise, seulement si le zoom se voit ou s'applique à
+/// l'image ; un zoom éteint d'office dit donc toujours aussi bien où regarder. (Pour la NOTE de l'extrait, en
+/// revanche, voir `proposer_avec_souris` : seuls les zooms actifs y comptent.) Le reste du temps suit les clics,
+/// puis la souris, le milieu en dernier recours (`centre_repli`).
 fn centre_action(m: &Montage, a: f64, b: f64, souris: &[(f64, f64, f64)]) -> f64 {
     let (l, h) = (m.largeur.max(1) as f64, m.hauteur.max(1) as f64);
     let (mut somme, mut poids) = (0.0, 0.0);
@@ -148,7 +151,10 @@ pub fn proposer_avec_souris(m: &Montage, mouvement: &[f64], souris: &[(f64, f64,
             let phrases = &st[i..=j];
             let mut note: f64 = phrases.iter().map(|s| note_phrase(&s.texte)).sum();
             note += 0.2 * m.clics.iter().filter(|c| a <= c.t && c.t <= b).count().min(10) as f64;
-            note += m.zooms.iter().filter(|z| z.debut < b && a < z.fin).count().min(3) as f64;
+            // Point 4 (relecture du 11/12/2026) : un zoom éteint d'office (`!z.actif`) ne compte pas pour la note,
+            // sinon un passage gagnerait d'un zoom que personne ne verra. Pour le cadrage, lui, `centre_action`
+            // garde tous les zooms proposés, actifs ou non (voir son commentaire).
+            note += m.zooms.iter().filter(|z| z.actif && z.debut < b && a < z.fin).count().min(3) as f64;
             if apparition(mouvement, a, b) {
                 note += 3.0;
             }
@@ -307,9 +313,21 @@ mod tests {
         assert!(proposer(&Montage { duree: 120.0, ..Default::default() }, &[]).is_empty());
     }
 
+    /// Point 4 (relecture du 11/12/2026) : un zoom éteint d'office ne doit pas gonfler la note d'un passage, sinon
+    /// un zoom que personne ne voit ferait gagner un extrait sur un autre. Sabotage : retirer `z.actif &&` du filtre
+    /// de la note (dans `proposer_avec_souris`) fait échouer cette assertion (les deux notes redeviendraient égales).
+    #[test]
+    fn un_zoom_eteint_ne_compte_pas_pour_la_note() {
+        let avec_actif = prise();
+        let mut sans_actif = prise();
+        sans_actif.zooms[0].actif = false;
+        let note = |m: &Montage| proposer(m, &[]).into_iter().find(|e| e.debut <= 126.0 && 126.0 <= e.fin).map(|e| e.note);
+        assert!(note(&avec_actif) > note(&sans_actif), "{:?} {:?}", note(&avec_actif), note(&sans_actif));
+    }
+
     // -----------------------------------------------------------------------
-    //  LE RECADRAGE SUIT L'ACTION, PAS SEULEMENT LES ZOOMS (11/12/2026, Christophe : « ça garde
-    //  une bande fixe au milieu, souvent ni le panneau de gauche ni l'action »)
+    //  LE RECADRAGE SUIT L'ACTION, PAS SEULEMENT LES ZOOMS (11/12/2026 : sans clic ni zoom, le
+    //  cadrage retombait au milieu, une bande fixe pendant tout le réel)
     // -----------------------------------------------------------------------
 
     fn montage_simple(duree: f64) -> Montage {

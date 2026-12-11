@@ -201,6 +201,11 @@ struct Travail {
 struct Reels {
     video: PathBuf,
     version: u64,
+    /// Le décalage du journal au moment où `souris` a été relue (point 3, relecture du 11/12/2026) : relire le
+    /// journal entier est coûteux, et le montage change à chaque édition ; `souris` ne se recalcule que si la
+    /// vidéo ou ce décalage change, jamais seulement parce que `version` a bougé.
+    decalage_journal: f64,
+    souris: Vec<(f64, f64, f64)>,
     extraits: Vec<(noyau::reels::Extrait, bool)>,
 }
 
@@ -288,8 +293,8 @@ struct Monteur {
     /// Fermer pendant un téléchargement : la boîte qui le demande, puis la sortie confirmée.
     ouvrir_quitter: bool,
     quitter: bool,
-    /// LA FILE S'ARRÊTE AVEC LE RENDU (11/12/2026, Christophe : « Arrêter le rendu » sur un réel ne doit
-    /// pas laisser repartir celui d'après tout seul) : « Reprendre la file » l'éteint.
+    /// LA FILE S'ARRÊTE AVEC LE RENDU (11/12/2026) : « Arrêter le rendu », ou la fermeture pendant un
+    /// rendu, ne doivent pas laisser repartir celui d'après tout seul ; « Reprendre la file » l'éteint.
     file_en_pause: bool,
     /// Fermer pendant un rendu (11/12/2026) : on n'attend jamais son fil depuis l'interface (ça gèlerait
     /// la fenêtre) ; l'arrêt est demandé, la fermeture attend qu'il se voie fini, sans bloquer.
@@ -686,15 +691,24 @@ fn message_reprise(b: &noyau::dossiers_verdiercam::Bilan) -> String {
     )
 }
 
-/// FERMER PENDANT UN RENDU (11/12/2026, Christophe : « j'ai la fenêtre qui est devenue toute grise » en
-/// arrêtant un réel) : tant qu'un rendu tourne, la fermeture s'annule et attend plutôt qu'il se voie fini
-/// (`fermeture_apres_rendu`) — jamais un `fil.join()` bloquant depuis l'interface.
-fn fermeture_pendant_un_rendu(rendu_en_cours: bool) -> bool {
-    rendu_en_cours
-}
-
 fn chemin_fiches() -> PathBuf {
     noyau::systeme::donnees().join("fiches.json")
+}
+
+/// La file est arrêtée : rien ne doit en repartir. Un rendu déjà en cours, « Reprendre la file » pas encore
+/// cliqué, ou une fermeture déjà demandée (point 1, relecture du 11/12/2026 : sans ce dernier cas, le rendu qui
+/// se termine juste après le clic sur la croix enchaînait le suivant avant que la fenêtre ne se ferme).
+fn file_arretee(rendu_en_cours: bool, file_en_pause: bool, fermeture_apres_rendu: bool) -> bool {
+    rendu_en_cours || file_en_pause || fermeture_apres_rendu
+}
+
+/// L'indice du prochain travail à lancer parmi ceux qui attendent (`en_attente`, un par travail de la file) — si
+/// la file n'est pas arrêtée (`file_arretee`), le premier qui attend encore.
+fn prochain_a_lancer(en_attente: &[bool], rendu_en_cours: bool, file_en_pause: bool, fermeture_apres_rendu: bool) -> Option<usize> {
+    if file_arretee(rendu_en_cours, file_en_pause, fermeture_apres_rendu) {
+        return None;
+    }
+    en_attente.iter().position(|&a| a)
 }
 
 impl Monteur {
@@ -1182,12 +1196,9 @@ impl Monteur {
     }
 
     fn lancer_suivant(&mut self) {
-        // L'ARRÊT MET LA FILE EN PAUSE (11/12/2026, Christophe : « Arrêter le rendu » sur un réel ne doit
-        // pas laisser repartir tout seul celui d'après) : elle attend « Reprendre la file ».
-        if self.rendu.is_some() || self.file_en_pause {
-            return;
-        }
-        let Some(t) = self.file.iter_mut().find(|t| matches!(t.etat, EtatTravail::Attente)) else { return };
+        let en_attente: Vec<bool> = self.file.iter().map(|t| matches!(t.etat, EtatTravail::Attente)).collect();
+        let Some(i) = prochain_a_lancer(&en_attente, self.rendu.is_some(), self.file_en_pause, self.fermeture_apres_rendu) else { return };
+        let t = &mut self.file[i];
         t.etat = EtatTravail::EnCours;
         let (video, montage, voix, pre) = (t.video.clone(), t.montage.clone(), t.voix.clone(), noyau::prereglages::PREREGLAGES[t.pre]);
         let reel = t.reel.clone();
@@ -1203,6 +1214,9 @@ impl Monteur {
             if let Ok(mut e) = s.encodeur.lock() {
                 *e = encodeur;
             }
+            // Point 2 (relecture du 11/12/2026) : un réel se sait par `reel.is_some()`, avant qu'il ne soit
+            // consommé par le `match` ci-dessous.
+            let est_reel = reel.is_some();
             let fait = match reel {
                 // Le recadrage d'un réel est calculé : le préréglage n'a que des textes fixes. Quelques octets
                 // laissés à chaque réel rendu, le temps que le Monteur reste ouvert.
@@ -1215,8 +1229,19 @@ impl Monteur {
                 None => rendu::monter(&video, &montage, &voix, &pre, &s),
             };
             let fait = if s.repli.load(std::sync::atomic::Ordering::Relaxed) {
-                noyau::encodeur::retenir_x264();
-                fait.map(|t| format!("{t} (L'encodeur de la carte graphique a échoué : rendu refait avec x264, qui servira désormais.)"))
+                // Point 2 (relecture du 11/12/2026) : retenu sur le disque, pour tous les rendus suivants, SEULEMENT
+                // hors réel — un réel ne retient l'échec que pour la séance (`VAAPI_AVEC_FILTRE_ECHOUE`, posé dans
+                // `rendu::rendre`) ; l'écrire ici aussi aurait privé les rendus YouTube de la carte pour toujours à
+                // cause d'un filtre qui, lui, ne la concerne pas.
+                if !est_reel {
+                    noyau::encodeur::retenir_x264();
+                }
+                let message = if est_reel {
+                    "L'encodeur de la carte graphique a échoué pour ce réel : repris avec x264, sans toucher au choix des autres rendus."
+                } else {
+                    "L'encodeur de la carte graphique a échoué : rendu refait avec x264, qui servira désormais."
+                };
+                fait.map(|t| format!("{t} ({message})"))
             } else {
                 fait
             };
@@ -1411,17 +1436,26 @@ impl Monteur {
         }
         let a_jour = self.reels.as_ref().is_some_and(|r| r.video == p.video && r.version == p.version);
         if !a_jour {
-            let avant = self.reels.take().filter(|r| r.video == p.video).map(|r| r.extraits).unwrap_or_default();
-            // UN RECADRAGE QUI SUIT L'ACTION, PAS SEULEMENT LES ZOOMS (11/12/2026, Christophe : « ça garde une bande
-            // fixe au milieu »). Sans zoom ni clic sur un passage, la souris notée pendant la prise : le journal n'a
-            // pas à être là (une vieille prise déplacée), `proposer` retombe alors sur les clics puis le milieu.
-            let dossiers = noyau::rangement::dossiers_du_journal(&p.video, &chemin_fiches().with_file_name("gestes"));
-            let souris = noyau::journal::trouver_journal(&p.video, p.montage.duree, &dossiers)
-                .map(|j| {
-                    let decalage = j.decalage(&p.video, p.montage.duree) + p.montage.reglages.decalage_journal;
-                    noyau::analyse::lire_gestes(&j, decalage, p.montage.largeur as f64, p.montage.hauteur as f64).souris
-                })
-                .unwrap_or_default();
+            let decalage_reglage = p.montage.reglages.decalage_journal;
+            let precedent = self.reels.take();
+            let avant = precedent.as_ref().filter(|r| r.video == p.video).map(|r| r.extraits.clone()).unwrap_or_default();
+            // UN RECADRAGE QUI SUIT L'ACTION, PAS SEULEMENT LES ZOOMS (11/12/2026 : sans zoom ni clic sur un passage,
+            // le cadrage retombait au milieu, une bande fixe pendant tout le réel). Point 3 (relecture du 11/12/2026) :
+            // relire le journal entier (`trouver_journal` + `lire_gestes`) est coûteux, et tournait ici dans le fil de
+            // l'interface à CHAQUE édition du montage (`version` bouge à chaque frappe) ; `souris` n'est donc relue
+            // que si la vidéo ou le décalage du journal ont changé depuis la dernière fois, et gardée sinon.
+            let souris = match precedent {
+                Some(r) if r.video == p.video && r.decalage_journal == decalage_reglage => r.souris,
+                _ => {
+                    let dossiers = noyau::rangement::dossiers_du_journal(&p.video, &chemin_fiches().with_file_name("gestes"));
+                    noyau::journal::trouver_journal(&p.video, p.montage.duree, &dossiers)
+                        .map(|j| {
+                            let decalage = j.decalage(&p.video, p.montage.duree) + decalage_reglage;
+                            noyau::analyse::lire_gestes(&j, decalage, p.montage.largeur as f64, p.montage.hauteur as f64).souris
+                        })
+                        .unwrap_or_default()
+                }
+            };
             let extraits = noyau::reels::proposer_avec_souris(&p.montage, &p.mouvement, &souris)
                 .into_iter()
                 .map(|e| {
@@ -1429,7 +1463,7 @@ impl Monteur {
                     (e, coche)
                 })
                 .collect();
-            self.reels = Some(Reels { video: p.video.clone(), version: p.version, extraits });
+            self.reels = Some(Reels { video: p.video.clone(), version: p.version, decalage_journal: decalage_reglage, souris, extraits });
         }
         let Some(reels) = &mut self.reels else { return };
         if reels.extraits.is_empty() {
@@ -3047,12 +3081,12 @@ impl Monteur {
                 change |= ui.checkbox("Montrer les étiquettes", &mut r.montrer_etiquettes);
                 if ui.is_item_hovered() {
                     ui.tooltip_text(
-                        "Éteintes par défaut (11/12/2026, Christophe : « ça fait beaucoup de choses ») : le rond orange du clic suffit. Rallumées, elles restent une à la fois : un menu et l'article cliqué se disent ensemble (« Aide › Nouveautés »), et le titre d'une boîte qui s'ouvre ne se répète pas juste après.",
+                        "Éteintes par défaut : le rond orange du clic suffit. Rallumées, elles restent une à la fois : un menu et l'article cliqué se disent ensemble (« Aide › Nouveautés »), et le titre d'une boîte qui s'ouvre ne se répète pas juste après.",
                     );
                 }
                 change |= ui.checkbox("Mettre le réglage en lumière", &mut r.mettre_en_lumiere);
                 if ui.is_item_hovered() {
-                    ui.tooltip_text("Cochée : le reste de l'image s'assombrit autour du réglage cliqué. Sans effet si « Montrer les étiquettes » est décochée (rien à entourer). Éteinte par défaut (11/12/2026) : l'étiquette orange et le rond du clic suffisent, sans foncer l'écran.");
+                    ui.tooltip_text("Cochée : le reste de l'image s'assombrit autour du réglage cliqué. Sans effet si « Montrer les étiquettes » est décochée (rien à entourer). Éteinte par défaut : l'étiquette orange et le rond du clic suffisent, sans foncer l'écran.");
                 }
                 change |= ui.checkbox("Montrer les sous-titres", &mut r.montrer_sous_titres);
                 change |= ui.checkbox("Incruster les sous-titres dans l'image", &mut r.incruster_sous_titres);
@@ -3208,20 +3242,24 @@ impl Application for Monteur {
 
     /// FERMER PENDANT UN TÉLÉCHARGEMENT (23/11/2026, Christophe : « si je ferme le Monteur, ça va couper le
     /// téléchargement ») : la fenêtre ne se ferme pas tout de suite, une boîte le demande d'abord.
-    /// FERMER PENDANT UN RENDU (11/12/2026) : jamais en attendant son fil depuis l'interface (ça gèlerait
-    /// la fenêtre, KDE la grise — vu par Christophe en arrêtant un réel) ; l'arrêt est demandé, la fermeture
-    /// attend que `frame` le voie fini (`fermeture_apres_rendu`), sans jamais bloquer l'interface.
+    /// FERMER PENDANT UN RENDU (11/12/2026, Christophe : « j'ai voulu arrêter le réel en cliquant sur
+    /// "Arrêter le rendu" et j'ai la fenêtre qui est devenue toute grise ») : jamais en attendant son fil
+    /// depuis l'interface (ça gèlerait la fenêtre, KDE la grise) ; l'arrêt est demandé, LA FILE EST MISE EN
+    /// PAUSE (point 1, relecture du 11/12/2026 : sans ça, le rendu qui finissait juste après enchaînait le
+    /// suivant avant que la fenêtre ne se ferme), et la fermeture attend que `frame` le voie fini
+    /// (`fermeture_apres_rendu`), sans jamais bloquer l'interface.
     fn event(&mut self, context: &mut EventContext<'_>) -> Result<(), RunError> {
         if context.exit_requested() && self.telechargement.is_some() && !self.quitter {
             context.cancel_exit();
             self.ouvrir_quitter = true;
         }
-        if context.exit_requested() && fermeture_pendant_un_rendu(self.rendu.is_some()) {
+        if context.exit_requested() && self.rendu.is_some() {
             context.cancel_exit();
             if let Some(r) = &self.rendu {
                 r.suivi.arret.store(true, std::sync::atomic::Ordering::Relaxed);
                 r.suivi.arret_utilisateur.store(true, std::sync::atomic::Ordering::Relaxed);
             }
+            self.file_en_pause = true;
             self.fermeture_apres_rendu = true;
             self.message = "Fermeture : le rendu en cours s'arrête…".into();
         }
@@ -3893,13 +3931,18 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// FERMER PENDANT UN RENDU (11/12/2026) : la fermeture s'annule tant qu'un rendu tourne, elle n'attend
-    /// jamais son fil. Sabotage : faire toujours retourner `false` fait échouer la première assertion (la
-    /// fenêtre se fermerait, rejoignant le fil du rendu en cours — ce qui gèle l'interface).
+    /// LA FERMETURE NE RELANCE PAS LA FILE (point 1, relecture du 11/12/2026) : une file de deux rendus, le
+    /// premier en cours ; la fermeture est demandée (comme le ferait `event`). Tant qu'elle l'est, le second
+    /// ne doit jamais partir, même une fois le premier fini. Sabotage : ignorer `fermeture_apres_rendu` dans
+    /// `file_arretee` (ou dans `prochain_a_lancer`) fait échouer la deuxième assertion (le second rendu
+    /// partirait tout seul, et la fenêtre resterait grise à l'attendre).
     #[test]
-    fn la_fermeture_attend_la_fin_du_rendu_sans_bloquer() {
-        assert!(fermeture_pendant_un_rendu(true), "un rendu tourne : la fermeture s'annule");
-        assert!(!fermeture_pendant_un_rendu(false), "rien ne tourne : elle peut se faire");
+    fn la_fermeture_empeche_le_rendu_suivant_de_partir() {
+        let en_attente = [false, true]; // le premier EnCours, le second Attente
+        // Sans fermeture demandée : le second est bien le prochain à lancer une fois le premier libre.
+        assert_eq!(prochain_a_lancer(&en_attente, false, false, false), Some(1));
+        // La fermeture a été demandée (le premier a fini, mais `fermeture_apres_rendu` reste vrai) : rien ne part.
+        assert_eq!(prochain_a_lancer(&en_attente, false, false, true), None, "fermeture demandée : la file n'enchaîne pas");
     }
 
     /// LA DEMANDE DE JOURNAL (idée 1) : la réponse se dit dès qu'un journal paraît ; muet au bout de 3 s, l'avertissement
