@@ -580,12 +580,36 @@ mod tests_zooms {
     #[test]
     fn zooms_decoches_image_entiere() {
         let mut m = Montage { duree: 10.0, largeur: 1920, hauteur: 1080, ..Montage::default() };
-        m.zooms.push(noyau::montage::Zoom { debut: 2.0, fin: 8.0, facteur: 2.0, cx: 0.25, cy: 0.25, origine: "main".into(), libelle: String::new(), autres: Default::default() });
+        m.zooms.push(noyau::montage::Zoom { debut: 2.0, fin: 8.0, facteur: 2.0, cx: 0.25, cy: 0.25, origine: "main".into(), libelle: String::new(), actif: true, autres: Default::default() });
         let polices = Polices::charger();
         let (_, _, l, _) = Compositeur::new(&m, &polices).vue(5.0, 1920.0, 1080.0);
         assert!(l < 1000.0, "cochée, le zoom resserre : {l}");
         m.reglages.montrer_zooms = false;
         assert_eq!(Compositeur::new(&m, &polices).vue(5.0, 1920.0, 1080.0), (0.0, 0.0, 1920.0, 1080.0));
         assert_eq!(m.zooms.len(), 1);
+    }
+
+    /// LES ZOOMS ÉTEINTS D'OFFICE (11/12/2026) : un zoom proposé (`actif: false`) ne s'applique pas,
+    /// même avec « Montrer les zooms » cochée ; il reste dans le montage, prêt à s'allumer. Sabotage :
+    /// retirer `z.actif` du filtre de `cles_zoom` (`montage.rs`) fait échouer la deuxième assertion.
+    #[test]
+    fn un_zoom_propose_ne_s_applique_pas() {
+        let mut m = Montage { duree: 10.0, largeur: 1920, hauteur: 1080, ..Montage::default() };
+        m.zooms.push(noyau::montage::Zoom {
+            debut: 2.0,
+            fin: 8.0,
+            facteur: 2.0,
+            cx: 0.25,
+            cy: 0.25,
+            origine: "journal".into(),
+            libelle: String::new(),
+            actif: false,
+            autres: Default::default(),
+        });
+        assert!(m.reglages.montrer_zooms, "cochée par défaut");
+        assert_eq!(Compositeur::new(&m, &Polices::charger()).vue(5.0, 1920.0, 1080.0), (0.0, 0.0, 1920.0, 1080.0), "proposé, pas allumé : l'image reste entière");
+        m.zooms[0].actif = true;
+        let (_, _, l, _) = Compositeur::new(&m, &Polices::charger()).vue(5.0, 1920.0, 1080.0);
+        assert!(l < 1000.0, "allumé, il resserre enfin : {l}");
     }
 }

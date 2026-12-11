@@ -24,8 +24,21 @@ pub const REGROUPER_S: f64 = 3.5;
 pub const REGROUPER_ECART: f64 = 0.28;
 /// La part d'image minimale qu'un zoom montre autour d'un réglage.
 pub const VOISINAGE: f64 = 0.42;
-/// Un zoom proposé ne grossit pas plus que ça : au-delà, on perd où l'on est.
-pub const FACTEUR_PROPOSE_MAX: f64 = 2.0;
+/// Un zoom proposé ne grossit pas plus que ça : au-delà, on perd où l'on est. DES ZOOMS PLUS SAGES
+/// (11/12/2026, Christophe : « ça me donne le tournis ») : adouci de 2,0 à 1,5, avec le plancher de
+/// 1,3 déjà en place plus bas (`fermer`).
+pub const FACTEUR_PROPOSE_MAX: f64 = 1.5;
+/// Un menu de la barre des menus (Fichier, Édition, Dessin, Aide…) s'ouvre toujours juste sous elle,
+/// si haut qu'il soit : un vrai dialogue ou panneau commence toujours plus bas (mesuré sur la prise
+/// du 11/12/2026 : 0,037 pour les menus, 0,071 et plus pour les dialogues). On ne zoome jamais sur un
+/// simple menu, ouvert ou fermé : ce qui compte se passe ailleurs, et le menu se referme avant qu'on
+/// ait fini de zoomer.
+pub const BARRE_MENUS_Y_MAX: f64 = 0.06;
+/// Un zoom proposé tient au moins ça...
+pub const DUREE_ZOOM_MIN: f64 = 3.0;
+/// ... et deux zooms proposés sont séparés d'au moins ça (sans quoi ils se fondent en un seul, ou le
+/// plus court des deux s'efface).
+pub const REPOS_ZOOM_MIN: f64 = 6.0;
 /// Une fenêtre plus petite que ça (dans les deux sens) est une boîte de dialogue : on la montre
 /// entière. Un panneau haut et étroit n'en est pas une.
 pub const BOITE_MAX: f64 = 0.64;
@@ -64,6 +77,8 @@ pub struct Geste {
     pub fenetre: Option<Rect>,
     /// Bouton tenu ou souris déplacée avant de lâcher : on tourne la vue, on ne vise rien.
     pub glisse: bool,
+    /// Fait dans un menu de la barre des menus (ouvert à ce moment-là) : ne vaut jamais un zoom.
+    pub menu: bool,
 }
 
 /// Ce que le journal dit, ramené au temps et aux fractions de la vidéo.
@@ -171,6 +186,9 @@ pub fn lire_gestes(journal: &Journal, decalage: f64, video_l: f64, video_h: f64)
     let (mut l, mut h) = cadre(tl, th, video_l, video_h);
     let mut g = Gestes::default();
     let mut fenetre: Option<Rect> = None;
+    // Vrai tant que la souris est sur un menu de la barre des menus déjà ouvert (le dernier événement
+    // « fenetre » le dit) : un clic fait pendant ce temps-là ne vaut pas un zoom.
+    let mut dans_menu = false;
     for e in journal.evenements.iter().filter(|e| !d_une_autre_fenetre(e)) {
         let t = nombre(e, "t").unwrap_or(0.0) / 1000.0 + decalage;
         let typ = e.get("type").and_then(Value::as_str).unwrap_or("");
@@ -183,7 +201,10 @@ pub fn lire_gestes(journal: &Journal, decalage: f64, video_l: f64, video_h: f64)
         }
         let rect = rect_brut(e).filter(|_| l != 0.0 && h != 0.0).map(|r| [r[0] / l, r[1] / h, r[2] / l, r[3] / h]);
         match typ {
-            "fenetre" => fenetre = rect,
+            "fenetre" => {
+                dans_menu = rect.is_some_and(|r| dans_barre_de_menus(&r));
+                fenetre = rect;
+            }
             "premier_plan" => {
                 // VerdierCAM dit si c'est une boîte ; avant qu'il le dise, la taille en décide. Un
                 // rectangle minuscule est un menu à sa première image.
@@ -220,6 +241,7 @@ pub fn lire_gestes(journal: &Journal, decalage: f64, video_l: f64, video_h: f64)
                     libelle: texte_ou_vide(e, "libelle"),
                     fenetre,
                     glisse: false,
+                    menu: dans_menu,
                 };
                 g.gestes.push(geste);
                 if typ == "clic" {
@@ -265,6 +287,11 @@ pub fn lire_gestes(journal: &Journal, decalage: f64, video_l: f64, video_h: f64)
 
 pub fn est_boite(rect: Option<&Rect>) -> bool {
     rect.is_some_and(|r| r[2] < BOITE_MAX && r[3] < BOITE_MAX)
+}
+
+/// Un menu de la barre des menus : son rectangle commence tout en haut de l'écran (`BARRE_MENUS_Y_MAX`).
+pub fn dans_barre_de_menus(rect: &Rect) -> bool {
+    rect[1] < BARRE_MENUS_Y_MAX
 }
 
 /// La part d'écran à montrer pour un geste : le réglage et son voisinage, ou la boîte de
@@ -373,6 +400,8 @@ fn fermer(groupe: &mut Vec<Geste>, souris: &[(f64, f64, f64)], zooms: &mut Vec<Z
     z.cy = arrondi(cy, 4);
     z.origine = "journal".into();
     z.libelle = libelles.join(" · ").chars().take(80).collect();
+    // LES ZOOMS ÉTEINTS D'OFFICE (11/12/2026) : proposé, pas encore vu ni jugé par Christophe.
+    z.actif = false;
     zooms.push(z);
 }
 
@@ -402,6 +431,62 @@ pub fn zooms_depuis_gestes(gestes: &[Geste], souris: &[(f64, f64, f64)]) -> Vec<
     }
     zooms.retain(|z| z.fin - z.debut >= 1.0);
     zooms
+}
+
+/// DES ZOOMS PLUS SAGES (11/12/2026, Christophe sur sa prise du 11/12 06-22-53 : « ça me donne le
+/// tournis […] un toutes les 9 s » ; des rafales de 3 ou 4 zooms identiques en ouvrant et fermant
+/// Aide, une dizaine sur Dessin). Posés voisins et sur la même cible, deux zooms se fondent en un
+/// seul (plus facile à suivre qu'une rafale) ; sinon, trop proches (`REPOS_ZOOM_MIN`), le plus court
+/// des deux s'efface (il ne reste visible que ce qui en vaut la peine) ; un zoom trop court
+/// (`DUREE_ZOOM_MIN`) s'allonge jusqu'au zoom suivant, ou s'efface s'il n'y a pas la place. Ne
+/// change que les zooms proposés depuis le journal (`origine == "journal"`), jamais ceux posés à la
+/// main.
+pub fn assagir_zooms(zooms: Vec<Zoom>) -> Vec<Zoom> {
+    let mut zs = zooms;
+    zs.sort_by(|a, b| a.debut.total_cmp(&b.debut));
+    let mut res: Vec<Zoom> = Vec::new();
+    for z in zs {
+        if let Some(dernier) = res.last_mut() {
+            let ecart = z.debut - dernier.fin;
+            let meme_cible = (z.cx - dernier.cx).abs() < REGROUPER_ECART && (z.cy - dernier.cy).abs() < REGROUPER_ECART;
+            if ecart < REPOS_ZOOM_MIN && meme_cible {
+                // Fondus en un seul : la cible du premier, le facteur le plus serré des deux (on
+                // ne perd pas ce que l'un montrait de plus près que l'autre), les libellés réunis
+                // sans doublon.
+                dernier.fin = dernier.fin.max(z.fin);
+                dernier.facteur = dernier.facteur.max(z.facteur);
+                if !z.libelle.is_empty() {
+                    let mut morceaux: Vec<&str> = dernier.libelle.split(" · ").filter(|m| !m.is_empty()).collect();
+                    for morceau in z.libelle.split(" · ").filter(|m| !m.is_empty()) {
+                        if !morceaux.contains(&morceau) {
+                            morceaux.push(morceau);
+                        }
+                    }
+                    dernier.libelle = morceaux.join(" · ");
+                }
+                continue;
+            }
+            if ecart < REPOS_ZOOM_MIN {
+                // Cibles différentes, trop proches pour laisser le temps de se reposer entre les
+                // deux : seul le plus long (donc le plus sûrement utile) des deux reste.
+                if z.fin - z.debut > dernier.fin - dernier.debut {
+                    *dernier = z;
+                }
+                continue;
+            }
+        }
+        res.push(z);
+    }
+    // Durée minimale : on allonge, borné par le repos qu'il faut garder avant le zoom suivant (déjà
+    // posé, et qui ne bouge plus). Sans place pour ça, le zoom reste trop court et s'efface plus bas.
+    for i in 0..res.len() {
+        if res[i].fin - res[i].debut < DUREE_ZOOM_MIN {
+            let borne = res.get(i + 1).map_or(f64::INFINITY, |suivant| suivant.debut - REPOS_ZOOM_MIN);
+            res[i].fin = (res[i].debut + DUREE_ZOOM_MIN).min(borne.max(res[i].fin));
+        }
+    }
+    res.retain(|z| z.fin - z.debut >= DUREE_ZOOM_MIN - 1e-6);
+    res
 }
 
 /// Les instants (s) où tout l'écran change d'un coup, au début de chaque saut du mouvement.
@@ -468,15 +553,17 @@ pub fn analyser_journal(journal: &Journal, montage: &mut Montage, video: &Path, 
     // Un zoom suit ce qui a un nom, ce qui se fait dans une boîte de dialogue, et plusieurs clics
     // sans nom au même endroit ; un clic seul sur le dessin, un titre de menu (le haut de
     // l'écran) ne valent pas qu'on zoome. Une boîte qui s'ouvre compte comme un geste en son
-    // milieu.
+    // milieu. DES ZOOMS PLUS SAGES (11/12/2026) : un simple menu de la barre des menus, ouvert ou
+    // fermé, ne vaut jamais un zoom, même avec un nom (ce qui compte se passe ailleurs, ou nulle
+    // part : le menu se referme tout seul).
     let mut pour_zooms: Vec<Geste> = g
         .gestes
         .iter()
-        .filter(|x| dedans(x.t) && (!x.libelle.is_empty() || est_boite(x.fenetre.as_ref()) || (x.y > 0.06 && !x.glisse)))
+        .filter(|x| dedans(x.t) && !x.menu && (!x.libelle.is_empty() || est_boite(x.fenetre.as_ref()) || (x.y > 0.06 && !x.glisse)))
         .cloned()
         .collect();
     for (t, titre, r) in &g.boites {
-        if dedans(*t) && est_boite(Some(r)) {
+        if dedans(*t) && est_boite(Some(r)) && !dans_barre_de_menus(r) {
             pour_zooms.push(Geste {
                 t: *t,
                 x: r[0] + r[2] / 2.0,
@@ -485,6 +572,7 @@ pub fn analyser_journal(journal: &Journal, montage: &mut Montage, video: &Path, 
                 libelle: titre.clone(),
                 fenetre: Some(*r),
                 glisse: false,
+                menu: false,
             });
         }
     }
@@ -563,6 +651,12 @@ pub fn analyser_journal(journal: &Journal, montage: &mut Montage, video: &Path, 
     if let Some(m) = mouvement.filter(|m| !m.is_empty()) {
         couper_aux_changements(montage, &g, m);
     }
+    // DES ZOOMS PLUS SAGES (11/12/2026) : voisins sur la même cible fusionnés, au moins
+    // `DUREE_ZOOM_MIN`, au moins `REPOS_ZOOM_MIN` de repos entre deux — après la coupe aux
+    // changements d'écran, pour juger les zooms sur leur durée réellement montée.
+    let proposes: Vec<Zoom> = montage.zooms.iter().filter(|z| z.origine == "journal").cloned().collect();
+    montage.zooms.retain(|z| z.origine != "journal");
+    montage.zooms.extend(assagir_zooms(proposes));
     montage.clics = g
         .clics
         .iter()
@@ -774,5 +868,123 @@ mod tests {
         });
         traduit.evenements.retain(|e| e.get("type").and_then(Value::as_str) != Some("taille"));
         assert_eq!(lire_gestes(&traduit, 0.0, 1000.0, 1000.0).gestes.len(), 3);
+    }
+
+    // -----------------------------------------------------------------------
+    //  DES ZOOMS PLUS SAGES (11/12/2026, Christophe : « ça me donne le tournis »)
+    // -----------------------------------------------------------------------
+
+    fn zoom(debut: f64, fin: f64, cx: f64, cy: f64, facteur: f64, libelle: &str) -> Zoom {
+        Zoom { debut, fin, facteur, cx, cy, origine: "journal".into(), libelle: libelle.into(), actif: false, autres: Default::default() }
+    }
+
+    /// Un dialogue ou un panneau commence toujours plus bas qu'un menu de la barre des menus, qui
+    /// s'ouvre tout en haut, juste sous elle (mesuré sur la prise du 11/12/2026 06-22-53 : 0,037
+    /// pour Aide, Dessin, Fichier, Édition ; 0,071 et plus pour un vrai dialogue).
+    #[test]
+    fn distingue_un_menu_d_un_vrai_dialogue() {
+        assert!(dans_barre_de_menus(&[0.336, 0.037, 0.2175, 0.365]), "Aide");
+        assert!(dans_barre_de_menus(&[0.166, 0.037, 0.18, 0.667]), "Dessin");
+        assert!(!dans_barre_de_menus(&[0.1675, 0.071, 0.865, 1.025]), "Nouveautés, un vrai dialogue");
+        assert!(!dans_barre_de_menus(&[0.3631, 0.306, 0.4738, 0.555]), "Bienvenue dans VerdierCAM, centré");
+    }
+
+    /// AUCUN ZOOM POUR UN SIMPLE MENU (règle 1). Un clic fait pendant qu'un menu de la barre des
+    /// menus est ouvert (le dernier événement « fenetre » le dit) est marqué `menu`, et ne doit
+    /// jamais faire un zoom, même avec un libellé. Sabotage pour le voir : sans le filtre `!x.menu`
+    /// (ligne retirée de `analyser_journal`), les deux clics ci-dessous, sur le même point à 2,4 s
+    /// d'écart, feraient un zoom — la seconde assertion le prouve.
+    #[test]
+    fn pas_de_zoom_pour_un_simple_menu_ouvert() {
+        use serde_json::json;
+        let j = journal(&[
+            json!({"t": 0, "type": "fenetre", "titre": "Aide", "rect": [538.0, 37.0, 348.0, 365.0]}),
+            json!({"t": 200, "type": "clic", "x": 650.0, "y": 300.0, "bouton": "gauche", "libelle": "Comment ça marche…"}),
+            json!({"t": 260, "type": "relache", "x": 650.0, "y": 300.0, "bouton": "gauche"}),
+            json!({"t": 2600, "type": "clic", "x": 650.0, "y": 300.0, "bouton": "gauche", "libelle": "Comment ça marche…"}),
+            json!({"t": 2660, "type": "relache", "x": 650.0, "y": 300.0, "bouton": "gauche"}),
+        ]);
+        let g = lire_gestes(&j, 0.0, 1000.0, 1000.0);
+        assert!(g.gestes.iter().all(|x| x.menu), "les deux clics se font dans Aide, resté ouvert");
+        let sans_menu: Vec<Geste> = g.gestes.iter().filter(|x| !x.menu).cloned().collect();
+        assert!(zooms_depuis_gestes(&sans_menu, &g.souris).is_empty(), "filtrés, plus rien à zoomer");
+        assert!(!zooms_depuis_gestes(&g.gestes, &g.souris).is_empty(), "sabotage : sans le filtre, ça aurait zoomé");
+    }
+
+    /// LE FACTEUR EST PLUS DOUX (règle 4) : 1,5 au lieu de 2,0. Sabotage : remettre
+    /// `FACTEUR_PROPOSE_MAX` à 2,0 fait échouer la deuxième assertion (le facteur obtenu vaudrait 2,0).
+    #[test]
+    fn le_facteur_propose_est_plus_doux() {
+        assert!(FACTEUR_PROPOSE_MAX <= 1.5 + 1e-9, "Christophe : 1,3 à 1,5 au lieu de 1,6 à 2,0");
+        let gestes = vec![
+            Geste { t: 0.0, x: 0.5, y: 0.5, rect: None, libelle: "Réglage".into(), fenetre: None, glisse: false, menu: false },
+            Geste { t: 0.3, x: 0.5, y: 0.5, rect: None, libelle: "Réglage".into(), fenetre: None, glisse: false, menu: false },
+        ];
+        let zooms = zooms_depuis_gestes(&gestes, &[]);
+        assert_eq!(zooms.len(), 1);
+        assert!(zooms[0].facteur <= 1.5 + 1e-9, "obtenu : ×{}", zooms[0].facteur);
+    }
+
+    /// LE ZOOM CADRE LA FENÊTRE QUI S'OUVRE, PAS LE POINT DU CLIC (règle du cadrage). Un clic qui
+    /// ouvre un vrai dialogue (pas un menu) prend le centre et la taille du dialogue, pas ceux du
+    /// clic.
+    #[test]
+    fn le_zoom_cadre_la_fenetre_plutot_que_le_point_du_clic() {
+        let fenetre: Rect = [0.6, 0.3, 0.2, 0.25]; // un vrai dialogue (loin du haut), pas un menu
+        let g = Geste { t: 1.0, x: 0.61, y: 0.31, rect: None, libelle: "Confirmer".into(), fenetre: Some(fenetre), glisse: false, menu: false };
+        let (cx, cy, cote) = region(&g);
+        assert!((cx - 0.7).abs() < 1e-9 && (cy - 0.425).abs() < 1e-9, "centré sur la fenêtre, pas sur le clic : {cx} {cy}");
+        assert!(cote > 0.25, "prend la taille de la fenêtre, pas celle du clic : {cote}");
+    }
+
+    /// DEUX ZOOMS VOISINS SUR LA MÊME CIBLE SE FONDENT EN UN (règle 2). Sabotage : avec
+    /// `REPOS_ZOOM_MIN` à 0, les deux premiers resteraient séparés (`res.len() == 3`).
+    #[test]
+    fn zooms_voisins_sur_la_meme_cible_fusionnes() {
+        let zooms = vec![
+            zoom(10.0, 14.0, 0.3, 0.3, 1.4, "Aide"),
+            zoom(16.0, 20.0, 0.31, 0.29, 1.3, "Aide · Contour"), // 2 s de repos, même cible
+            zoom(40.0, 44.0, 0.8, 0.8, 1.4, "Dessin"),           // loin, cible différente : reste seul
+        ];
+        let res = assagir_zooms(zooms);
+        assert_eq!(res.len(), 2, "les deux premiers se fondent en un : {res:?}");
+        assert_eq!((res[0].debut, res[0].fin), (10.0, 20.0));
+        assert_eq!(res[0].libelle, "Aide · Contour");
+        assert_eq!(res[0].facteur, 1.4, "le facteur le plus serré des deux");
+        assert_eq!((res[1].debut, res[1].fin), (40.0, 44.0));
+    }
+
+    /// AU MOINS `DUREE_ZOOM_MIN` (règle 3) : un zoom trop court s'allonge quand il y a la place...
+    #[test]
+    fn zoom_trop_court_s_allonge_quand_il_y_a_la_place() {
+        let res = assagir_zooms(vec![zoom(10.0, 11.0, 0.3, 0.3, 1.4, "")]);
+        assert_eq!(res.len(), 1);
+        assert!((res[0].fin - res[0].debut - DUREE_ZOOM_MIN).abs() < 1e-9, "{res:?}");
+    }
+
+    /// ... et s'efface quand il n'y a pas la place, sans jamais grignoter le repos du suivant
+    /// (règles 3 et « au moins `REPOS_ZOOM_MIN` de repos » ensemble). Sabotage : avec `DUREE_ZOOM_MIN`
+    /// à 0, le premier zoom (0,5 s) resterait dans le résultat.
+    #[test]
+    fn zoom_trop_court_s_efface_sans_grignoter_le_repos() {
+        let res = assagir_zooms(vec![zoom(10.0, 10.5, 0.3, 0.3, 1.4, ""), zoom(16.5, 20.5, 0.9, 0.9, 1.4, "")]);
+        assert_eq!(res.len(), 1, "le premier n'a pas eu la place de s'allonger jusqu'à 3 s : {res:?}");
+        assert_eq!(res[0].cx, 0.9);
+    }
+
+    /// AU MOINS `REPOS_ZOOM_MIN` ENTRE DEUX ZOOMS, MÊME SUR DES CIBLES DIFFÉRENTES (règle 3) : trop
+    /// proches, c'est le plus long des deux (le plus sûrement utile) qui reste. Sabotage : avec
+    /// `REPOS_ZOOM_MIN` à 0, les trois zooms resteraient (`res.len() == 3`).
+    #[test]
+    fn deux_cibles_differentes_trop_proches_seul_le_plus_long_reste() {
+        let res = assagir_zooms(vec![
+            zoom(0.0, 4.0, 0.1, 0.1, 1.4, "court"),  // 4 s
+            zoom(6.0, 11.0, 0.9, 0.9, 1.4, "long"),  // 5 s, 2 s de repos avec le précédent : trop peu
+            zoom(20.0, 24.0, 0.5, 0.5, 1.4, "après"), // 9 s de repos avec « long » : assez
+        ]);
+        assert_eq!(res.len(), 2, "« court » s'efface devant « long » : {res:?}");
+        assert_eq!(res[0].libelle, "long");
+        assert_eq!(res[1].libelle, "après");
+        assert!(res[1].debut - res[0].fin >= REPOS_ZOOM_MIN - 1e-9);
     }
 }

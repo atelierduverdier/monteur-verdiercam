@@ -2913,6 +2913,10 @@ impl Monteur {
             Some(Choix { sorte: Sorte::Zoom, indice }) if indice < p.montage.zooms.len() => {
                 titre(ui, &format!("Zoom n° {}", indice + 1));
                 let z = &mut p.montage.zooms[indice];
+                change |= ui.checkbox("Actif", &mut z.actif);
+                if ui.is_item_hovered() {
+                    ui.tooltip_text("Décoché, ce zoom reste proposé mais ne s'applique pas, dans la visionneuse ni au rendu.");
+                }
                 change |= nombre(ui, "Début (s)", &mut z.debut, 0.1);
                 change |= nombre(ui, "Fin (s)", &mut z.fin, 0.1);
                 change |= nombre(ui, "Grossissement", &mut z.facteur, 0.05);
@@ -3064,6 +3068,23 @@ impl Monteur {
                     }
                     if ui.is_item_hovered() {
                         ui.tooltip_text("Les coche tous. Chacun se décoche ensuite dans la ligne de temps s'il fallait garder ce passage.");
+                    }
+                }
+                // LES ZOOMS ÉTEINTS D'OFFICE (11/12/2026, Christophe : « ça me donne le tournis »). Le Monteur
+                // propose toujours ses zooms, mais aucun ne s'applique tout seul : à allumer un par un, dans ce
+                // panneau ou la ligne de temps.
+                let zooms_proposes = p.montage.zooms.iter().filter(|z| !z.actif).count();
+                if zooms_proposes > 0 {
+                    ui.separator();
+                    ui.text_wrapped(format!("{zooms_proposes} zoom(s) proposé(s), pas allumé(s) : à choisir un par un, ligne de temps."));
+                    if ui.button_with_size(format!("Allumer les {zooms_proposes} zooms##allumer_zooms"), [0.0, 0.0]) {
+                        for z in p.montage.zooms.iter_mut() {
+                            z.actif = true;
+                        }
+                        change = true;
+                    }
+                    if ui.is_item_hovered() {
+                        ui.tooltip_text("Les allume tous. Chacun s'éteint ensuite dans la ligne de temps s'il donne le tournis.");
                     }
                 }
                 let (lv, hv) = (p.montage.largeur.max(1) as f64, p.montage.hauteur.max(1) as f64);

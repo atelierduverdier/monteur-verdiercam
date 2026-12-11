@@ -48,6 +48,15 @@ pub struct Zoom {
     /// Ce sur quoi on zoome (pour s'y retrouver).
     #[serde(default)]
     pub libelle: String,
+    /// LES ZOOMS ÉTEINTS D'OFFICE (11/12/2026, Christophe : « ça me donne le tournis »). Un zoom
+    /// proposé reste dans le montage, mais ne s'applique plus tout seul : il s'allume un par un,
+    /// dans la visionneuse ou la ligne de temps, comme une coupe proposée (`Coupe::active`), mais
+    /// sans l'équivalent côté Monteur 1 (`montage.py`), qui n'a jamais connu ça. Absent (un montage
+    /// d'avant cette règle) : actif, comme avant — ses zooms ont déjà été vus et jugés bons, pas de
+    /// raison de les éteindre d'un coup sous les pieds de Christophe. Écrit seulement éteint, pour
+    /// qu'un montage où tout reste actif se relise à l'identique par le Monteur 1.
+    #[serde(default = "vrai", skip_serializing_if = "est_vrai")]
+    pub actif: bool,
     #[serde(flatten)]
     pub autres: Autres,
 }
@@ -57,6 +66,8 @@ impl Zoom {
         1.8
     }
 
+    /// Un zoom posé à la main (dans la visionneuse ou la ligne de temps) : actif tout de suite,
+    /// Christophe vient de le choisir lui-même.
     pub fn nouveau(debut: f64, fin: f64) -> Self {
         Self {
             debut,
@@ -66,6 +77,7 @@ impl Zoom {
             cy: 0.5,
             origine: main(),
             libelle: String::new(),
+            actif: true,
             autres: Autres::new(),
         }
     }
@@ -723,7 +735,7 @@ fn adoucir(u: f64) -> f64 {
 /// Les points clés de la courbe de zoom. Chaque zoom monte de 1 à son facteur pendant `RAMPE`,
 /// tient, puis redescend ; deux zooms qui se suivent de près s'enchaînent.
 pub fn cles_zoom(zooms: &[Zoom]) -> Vec<Cle> {
-    let mut zs: Vec<&Zoom> = zooms.iter().filter(|z| z.fin - z.debut > 0.05).collect();
+    let mut zs: Vec<&Zoom> = zooms.iter().filter(|z| z.actif && z.fin - z.debut > 0.05).collect();
     zs.sort_by(|a, b| a.debut.total_cmp(&b.debut));
     let mut cles = Vec::new();
     for (i, z) in zs.iter().enumerate() {
@@ -913,5 +925,41 @@ mod tests_marques {
         let relu = Montage::depuis_valeur(m.en_valeur()).unwrap();
         assert_eq!(relu.marques, vec![5.0, 30.0, 80.0]);
         assert!(Montage::default().en_valeur().get("marques").is_none(), "sans marque, rien d'écrit");
+    }
+}
+
+#[cfg(test)]
+mod tests_zooms_actifs {
+    use super::*;
+
+    /// LES ZOOMS ÉTEINTS D'OFFICE (11/12/2026, Christophe : « ça me donne le tournis »). Un montage
+    /// d'avant cette règle (sans `actif` dans ses zooms) les garde allumés : ils ont déjà été vus et
+    /// jugés bons. Un zoom posé à la main (`Zoom::nouveau`) est actif tout de suite. `cles_zoom`
+    /// n'applique que les zooms actifs.
+    #[test]
+    fn un_vieux_montage_garde_ses_zooms_allumes() {
+        let ancien = serde_json::json!({
+            "format": 1, "video": "x.mp4", "duree": 10, "largeur": 100, "hauteur": 100,
+            "zooms": [{"debut": 2.0, "fin": 6.0, "facteur": 2.0}],
+        });
+        let m = Montage::depuis_valeur(ancien).unwrap();
+        assert!(m.zooms[0].actif, "sans le champ, actif comme avant cette règle");
+        assert!(!cles_zoom(&m.zooms).is_empty(), "et donc appliqué");
+    }
+
+    #[test]
+    fn un_zoom_pose_a_la_main_est_actif_tout_de_suite() {
+        assert!(Zoom::nouveau(1.0, 2.0).actif);
+    }
+
+    /// `cles_zoom` : seuls les zooms actifs comptent. Sabotage : retirer `z.actif &&` du filtre de
+    /// `cles_zoom` fait échouer la deuxième assertion (`cles_zoom` ne serait plus vide).
+    #[test]
+    fn cles_zoom_ignore_les_zooms_proposes() {
+        let mut z = Zoom::nouveau(2.0, 6.0);
+        z.actif = false;
+        assert!(cles_zoom(&[z.clone()]).is_empty(), "proposé, pas allumé : aucune clé");
+        z.actif = true;
+        assert!(!cles_zoom(&[z]).is_empty(), "allumé : des clés");
     }
 }
