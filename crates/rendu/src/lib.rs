@@ -925,23 +925,29 @@ pub fn monter(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, su
     }
     ecrire_srt(&noyau::chemin_dans_le_projet(video, &noyau::prereglages::srt_a_part(pre)), montage, 0.0, &mut compte)?;
     let png = noyau::chemin_derive(video, noyau::SUFFIXE_PNG);
-    // Le carton « Fait avec VerdierCAM », peint pour l'occasion et effacé après.
-    let carton = montage.reglages.carton_fin.then(|| noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_CARTON));
-    if let Some(c) = &carton {
+    // Le carton « Réalisé avec VerdierCAM », peint pour l'occasion, et « Le Générique » copié à côté
+    // (11/12/2026) ; les deux effacés après.
+    let carton = montage.reglages.carton_fin.then(|| {
+        (noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_CARTON), noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_MUSIQUE_CARTON))
+    });
+    if let Some((c, m)) = &carton {
         composeur::vignette::carton_de_fin(&Polices::charger()).save_png(c).map_err(|e| Erreur(format!("Carton de fin non peint : {e}")))?;
+        std::fs::write(m, composeur::vignette::MUSIQUE_CARTON).map_err(|e| Erreur(format!("Musique du carton non écrite : {e}")))?;
     }
+    let fichiers_carton: Vec<&Path> = carton.iter().flat_map(|(c, m)| [c.as_path(), m.as_path()]).collect();
     if !png.exists() {
         // Sans vignette, le carton coché va en queue du rendu lui-même (06/12/2026) : il n'était nulle part.
-        let Some(c) = &carton else {
+        let Some((c, m)) = &carton else {
             compte.push_str(". Pas de vignette écrite : pas de version avec vignette");
             return Ok(compte + ".");
         };
         suivi.carton.store(true, Ordering::Relaxed);
         let infos = sonder(&rendu).inspect_err(|_| {
             let _ = std::fs::remove_file(c);
+            let _ = std::fs::remove_file(m);
         })?;
         let partiel = videos::chemin_partiel(&rendu);
-        coller(&videos::commande_carton(&rendu, c, &partiel, &infos), &partiel, &rendu, carton.as_deref(), suivi, "Carton de fin non collé")?;
+        coller(&videos::commande_carton(&rendu, c, m, &partiel, &infos), &partiel, &rendu, &fichiers_carton, suivi, "Carton de fin non collé")?;
         compte = format!("Rendu : {} ({:.0} Mo), carton de fin en queue", nom(&rendu), taille_mo(&rendu));
         compte.push_str(". Pas de vignette écrite : pas de version avec vignette");
         return Ok(compte + ".");
@@ -950,39 +956,40 @@ pub fn monter(video: &Path, montage: &Montage, voix: &Voix, pre: &Prereglage, su
     let montee = noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_MONTEE);
     let partiel = videos::chemin_partiel(&montee);
     let infos = sonder(&rendu).inspect_err(|_| {
-        if let Some(c) = &carton {
-            let _ = std::fs::remove_file(c);
+        for f in &fichiers_carton {
+            let _ = std::fs::remove_file(f);
         }
     })?;
-    let commande = videos::commande_montage(&rendu, &png, &partiel, &infos, carton.as_deref());
-    coller(&commande, &partiel, &montee, carton.as_deref(), suivi, "Vignette non collée")?;
+    let carton_musique = carton.as_ref().map(|(c, m)| (c.as_path(), m.as_path()));
+    let commande = videos::commande_montage(&rendu, &png, &partiel, &infos, carton_musique);
+    coller(&commande, &partiel, &montee, &fichiers_carton, suivi, "Vignette non collée")?;
     ecrire_srt(&noyau::chemin_dans_le_projet(video, noyau::SUFFIXE_SRT), montage, noyau::DUREE_VIGNETTE, &mut compte)?;
     compte.push_str(&format!(" ; {} ({:.0} Mo)", nom(&montee), taille_mo(&montee)));
     Ok(compte + ".")
 }
 
-/// ffmpeg qui colle la vignette ou le carton : `partiel` devient `cible` s'il réussit. L'arrêt demandé le tue ; le
-/// carton peint pour l'occasion est effacé dans tous les cas.
-fn coller(commande: &[String], partiel: &Path, cible: &Path, carton: Option<&Path>, suivi: &Suivi, echec: &str) -> Result<(), Erreur> {
-    let efface_carton = || {
-        if let Some(c) = carton {
-            let _ = std::fs::remove_file(c);
+/// ffmpeg qui colle la vignette ou le carton : `partiel` devient `cible` s'il réussit. L'arrêt demandé le tue ; les
+/// fichiers peints ou copiés pour l'occasion (`fichiers_temp` : le carton, sa musique) sont effacés dans tous les cas.
+fn coller(commande: &[String], partiel: &Path, cible: &Path, fichiers_temp: &[&Path], suivi: &Suivi, echec: &str) -> Result<(), Erreur> {
+    let efface_temp = || {
+        for f in fichiers_temp {
+            let _ = std::fs::remove_file(f);
         }
     };
-    let mut encodeur = lancer(commande, true).inspect_err(|_| efface_carton())?;
+    let mut encodeur = lancer(commande, true).inspect_err(|_| efface_temp())?;
     drop(encodeur.stdin.take());
     while encodeur.try_wait().map_err(|e| Erreur(e.to_string()))?.is_none() {
         if suivi.arret.load(Ordering::Relaxed) {
             let _ = encodeur.kill();
             let _ = encodeur.wait();
             let _ = std::fs::remove_file(partiel);
-            efface_carton();
+            efface_temp();
             return Err(Erreur("Rendu arrêté.".into()));
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let fin = encodeur.wait_with_output().map_err(|e| Erreur(e.to_string()));
-    efface_carton();
+    efface_temp();
     let fin = fin?;
     if !fin.status.success() {
         let _ = std::fs::remove_file(partiel);
@@ -1233,8 +1240,9 @@ mod tests_volume {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// Sans vignette écrite, le carton coché va en queue du montage YouTube : 2 s de plus, sur le fond du montage,
-    /// son compris, et son image de travail effacée. Décoché, le rendu reste tel quel.
+    /// Sans vignette écrite, le carton coché va en queue du montage YouTube : `DUREE_CARTON` de plus (le temps du
+    /// « Générique »), sur le fond du montage, son compris même pour une prise muette, et ses fichiers de travail
+    /// (image, musique) effacés. Décoché, le rendu reste tel quel.
     #[test]
     fn carton_sans_vignette() {
         let d = std::env::temp_dir().join(format!("carton-{}", std::process::id()));
@@ -1254,9 +1262,10 @@ mod tests_volume {
         assert!(compte.contains("carton de fin en queue"), "{compte}");
         let rendu = noyau::chemin_derive(&v, pre.suffixe);
         let infos = sonder(&rendu).unwrap();
-        assert!((infos.duree - 4.0).abs() < 0.1, "durée {}", infos.duree);
+        assert!((infos.duree - (2.0 + noyau::DUREE_CARTON)).abs() < 0.1, "durée {}", infos.duree);
         assert!(infos.son);
         assert!(!noyau::chemin_derive(&v, noyau::SUFFIXE_CARTON).exists(), "image du carton restée");
+        assert!(!noyau::chemin_derive(&v, noyau::SUFFIXE_MUSIQUE_CARTON).exists(), "musique du carton restée");
         assert!(!noyau::chemin_derive(&v, noyau::SUFFIXE_MONTEE).exists(), "version avec vignette sans vignette");
         // L'image à 3 s : le fond sombre du carton, plus la prise rouge.
         let o = Command::new("ffmpeg").args(["-v", "error", "-ss", "3.0", "-i"]).arg(&rendu).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap();
@@ -1267,6 +1276,44 @@ mod tests_volume {
         let compte = monter(&v, &sans, &Voix::aucune(), pre, &Suivi::default()).unwrap();
         assert!(!compte.contains("carton"), "{compte}");
         assert!((sonder(&rendu).unwrap().duree - 2.0).abs() < 0.1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// LA MUSIQUE DU CARTON SOUS UNE PRISE MUETTE (11/12/2026, Christophe : « Oui, pour la musique de
+    /// générique, elle est chouette »). Une prise sans le moindre son gagne quand même du son, rien que
+    /// pour le carton : avant ce correctif, `infos.son` valait faux et le rendu n'en gagnait jamais.
+    /// Sabotage : dans `commande_carton`, remettre `anullsrc` à la place de `musique` sous le carton (ou
+    /// retirer la branche `else` qui ajoute `anullsrc` sous la prise) fait échouer `infos.son` ou le
+    /// niveau mesuré sur le carton.
+    #[test]
+    fn carton_sur_prise_muette() {
+        let d = std::env::temp_dir().join(format!("carton-muet-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let v = d.join("prise.mp4");
+        let fait = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=128x72:r=30:d=2"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-an"])
+            .arg(&v)
+            .status()
+            .unwrap();
+        assert!(fait.success());
+        let m = Montage { duree: 2.0, largeur: 128, hauteur: 72, ..Montage::default() };
+        let pre = &noyau::prereglages::PREREGLAGES[0];
+        let compte = monter(&v, &m, &Voix::aucune(), pre, &Suivi::default()).unwrap();
+        assert!(compte.contains("carton de fin en queue"), "{compte}");
+        let rendu = noyau::chemin_derive(&v, pre.suffixe);
+        let infos = sonder(&rendu).unwrap();
+        assert!(infos.son, "muette avant, elle gagne le son du carton");
+        // Un peu de niveau sous le carton (2 s en avant, loin du fondu d'entrée) : ce n'est pas du silence.
+        let o = Command::new("ffmpeg")
+            .args(["-hide_banner", "-ss", "4.0", "-i"])
+            .arg(&rendu)
+            .args(["-t", "1.0", "-af", "volumedetect", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let t = String::from_utf8_lossy(&o.stderr).into_owned();
+        let niveau: f64 = t.lines().find(|l| l.contains("mean_volume")).unwrap_or_else(|| panic!("{t}")).split(':').nth(1).unwrap().trim().trim_end_matches(" dB").parse().unwrap();
+        assert!(niveau > -90.0, "du son sous le carton, pas du silence : {niveau} dB");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

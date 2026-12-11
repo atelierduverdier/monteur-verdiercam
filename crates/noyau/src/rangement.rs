@@ -52,7 +52,7 @@ impl Place {
 }
 
 /// Les fichiers nommés « <prise><suffixe> » et leur place.
-const PLACES: [(&str, Place); 17] = [
+const PLACES: [(&str, Place); 18] = [
     (crate::SUFFIXE_PNG, Place::YouTube),
     (crate::SUFFIXE_JPG, Place::YouTube),
     (crate::SUFFIXE_MONTEE, Place::YouTube),
@@ -67,6 +67,7 @@ const PLACES: [(&str, Place); 17] = [
     (crate::SUFFIXE_BROUILLON, Place::Brouillons),
     (crate::SUFFIXE_PROJET, Place::Monteur),
     (crate::SUFFIXE_CARTON, Place::Monteur),
+    (crate::SUFFIXE_MUSIQUE_CARTON, Place::Monteur),
     (crate::SUFFIXE_WEBCAM, Place::Racine),
     (crate::EXTENSION_PROJET, Place::Racine),
     (SUFFIXE_COPIE_GESTES, Place::Gestes),

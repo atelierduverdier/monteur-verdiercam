@@ -366,7 +366,7 @@ pub struct Reglages {
     /// Durée du fondu à chaque coupe, en secondes ; 0 : coupes franches.
     #[serde(skip_serializing_if = "fondu_par_defaut")]
     pub fondu: f64,
-    /// Le carton « Fait avec VerdierCAM » à la fin de la vidéo avec vignette ; écrit seulement décoché, le
+    /// Le carton « Réalisé avec VerdierCAM » à la fin de la vidéo avec vignette ; écrit seulement décoché, le
     /// Monteur 1 ne le connaît pas.
     #[serde(skip_serializing_if = "est_vrai")]
     pub carton_fin: bool,

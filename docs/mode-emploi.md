@@ -192,7 +192,7 @@ Tout est à relire : rien n'est figé, chaque élément se change dans la ligne 
   2 s. Molette : défiler ; Ctrl+molette : resserrer.
 - **L'inspecteur** règle l'élément choisi (début, fin, grossissement, texte…), sinon le montage entier : montrer les
   zooms (décochée, l'image reste entière ; les zooms restent sur leur piste, prêts à revenir), les clics, les étiquettes, les sous-titres (incrustés dans l'image, ou à part en .srt), le fondu aux coupes, le carton
-  « Fait avec VerdierCAM » à la fin.
+  « Réalisé avec VerdierCAM » à la fin.
 - **Une musique douce** : dans l'inspecteur, quand rien n'est choisi, « Musique : choisir un fichier… » (un fichier à
   toi : rien n'est fourni). Au rendu, elle joue doucement sous toute la vidéo, en boucle s'il le faut, et baisse
   d'elle-même d'environ 18 dB dès que tu parles, pour remonter en une seconde après la phrase. Elle ne passe pas sous
@@ -263,9 +263,9 @@ supprime le fichier `encodeur` du dossier des réglages du Monteur.
 Pour YouTube, **Avant de rendre** dit en rouge ce qui manque : la vignette pas écrite, le titre vide, le carton de fin
 décoché, des sous-titres que tu n'as pas relus dans le panneau Texte. Le bouton de chaque ligne mène où le régler. Tu
 peux rendre quand même. Le rendu YouTube donne la vidéo montée, puis,
-si la vignette est écrite, la **vidéo avec vignette** : 3 s de vignette en tête, et le carton « Fait avec
-VerdierCAM » 2 s à la fin (décoche-le dans l'inspecteur si tu n'en veux pas). Sans vignette écrite, le carton va à
-la fin de la vidéo montée elle-même.
+si la vignette est écrite, la **vidéo avec vignette** : 3 s de vignette en tête, et le carton « Réalisé avec
+VerdierCAM », « Le Générique » dessous, 8,6 s à la fin (décoche-le dans l'inspecteur si tu n'en veux pas). Sans
+vignette écrite, le carton va à la fin de la vidéo montée elle-même.
 
 L'onglet **Réels**, dans la même fenêtre, propose 3 à 5 passages de 20 à 60 s qui tiennent tout seuls. Ils sont
 tirés des sous-titres : il faut donc avoir préparé le montage. Chaque passage commence et finit avec une phrase, et

@@ -3010,9 +3010,9 @@ impl Monteur {
                 }
                 change |= ui.checkbox("Montrer les sous-titres", &mut r.montrer_sous_titres);
                 change |= ui.checkbox("Incruster les sous-titres dans l'image", &mut r.incruster_sous_titres);
-                change |= ui.checkbox("Carton « Fait avec VerdierCAM » à la fin", &mut r.carton_fin);
+                change |= ui.checkbox("Carton « Réalisé avec VerdierCAM » à la fin", &mut r.carton_fin);
                 if ui.is_item_hovered() {
-                    ui.tooltip_text("2 s à la fin, au rendu : le logo, « Fait avec VerdierCAM », verdiercam.fr. Sur la vidéo avec vignette ; sans vignette écrite, sur le montage YouTube.");
+                    ui.tooltip_text("8,6 s à la fin, au rendu : le logo, « Réalisé avec VerdierCAM », verdiercam.fr, « Le Générique » dessous. Sur la vidéo avec vignette ; sans vignette écrite, sur le montage YouTube.");
                 }
                 // UNE MUSIQUE DOUCE SOUS LES PASSAGES SANS VOIX (08/12/2026, `docs/quinze-idees.md`, idée 15).
                 let dossier_prise = p.video.parent().unwrap_or(Path::new(".")).to_path_buf();

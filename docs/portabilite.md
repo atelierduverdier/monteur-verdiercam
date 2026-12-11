@@ -89,11 +89,14 @@ eux-mêmes. Chez Christophe, `youtube-envoi` est là : rien ne change.
 - **La vignette à son nom** : panneau Vignette › Chaîne, le nom et le logo (PNG, ramené dans le carré de 60 px) de
   sa chaîne à la place de ceux de VerdierCAM, pour toutes les prises (`monteur/marque.json`). La marque d'office ne
   change pas un pixel (contrôlé contre le Monteur 1).
-- **Le carton « Fait avec VerdierCAM »** : 2 s à la fin de la vidéo avec vignette, sur le fond du montage (le logo,
-  la phrase, verdiercam.fr). Coché d'office dans les réglages du montage ; écrit dans `montage.json` seulement
-  décoché, comme le fondu. Sans carton, la commande de montage reste celle du Monteur 1 (contrôlé). Essayé : 3 s de
-  vignette + 8 s de prise + 2 s de carton = 13,0 s, l'image de travail du carton effacée. Sans vignette écrite, le carton
-  va en queue du montage YouTube lui-même (`commande_carton`, 06/12/2026) : il n'était alors nulle part.
+- **Le carton « Réalisé avec VerdierCAM »** : à la fin de la vidéo avec vignette, sur le fond du montage (le logo net,
+  la phrase, verdiercam.fr), « Le Générique » dessous avec un fondu à l'entrée et à la sortie (11/12/2026, Christophe :
+  « Oui, pour la musique de générique, elle est chouette ») ; dure `DUREE_CARTON`, le temps de cette musique (8,6 s,
+  quatre mesures, se termine seule). Coché d'office dans les réglages du montage ; écrit dans `montage.json` seulement
+  décoché, comme le fondu. Sans carton, la commande de montage reste celle du Monteur 1 (contrôlé) ; avec, le carton a
+  toujours du son, même sur une prise muette. Essayé : 3 s de vignette + 8 s de prise + 8,6 s de carton = 19,6 s, les
+  fichiers de travail du carton (image, musique) effacés. Sans vignette écrite, le carton va en queue du montage
+  YouTube lui-même (`commande_carton`, 06/12/2026) : il n'était alors nulle part.
 - **Le paquet Linux** : [linux.md](linux.md).
 - **La signature du paquet Windows** (23/11/2026), comme VerdierCAM et avec ses variables : chaque `.exe` et chaque
   DLL, dès qu'un certificat existe ([windows.md](windows.md), « La signature »).

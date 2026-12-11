@@ -76,9 +76,13 @@ pub const IMAGE_L: i64 = 646;
 pub const IMAGE_H: i64 = 720;
 pub const FOND_MONTAGE: &str = "0x121214";
 pub const DUREE_VIGNETTE: f64 = 3.0;
-/// Le carton « Fait avec VerdierCAM », à la fin de la vidéo avec vignette.
-pub const DUREE_CARTON: f64 = 2.0;
+/// Le carton « Réalisé avec VerdierCAM », à la fin de la vidéo avec vignette. Dure le temps de sa
+/// musique, « Le Générique » (11/12/2026, Christophe : « Oui, pour la musique de générique, elle
+/// est chouette ») : quatre mesures, 8,6 s, qui se termine seule.
+pub const DUREE_CARTON: f64 = 8.6;
 pub const SUFFIXE_CARTON: &str = " carton de fin.png";
+/// Le fichier temporaire où « Le Générique » est copié pour le rendu, à côté de l'image du carton.
+pub const SUFFIXE_MUSIQUE_CARTON: &str = " carton de fin.mp3";
 
 pub use videos::{chemin_dans_le_projet, chemin_derive};
 
